@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   DEFAULT_GATE_API_BIND,
   DEFAULT_HEALTH_SERVICE_BIND,
@@ -75,6 +76,26 @@ export async function registerSetupRoutes(
         ERROR_CODES.SETUP_ALREADY_COMPLETED,
         'Gate Manager setup has already been completed.',
       );
+    }
+
+    const requiredSetupToken = process.env.GATE_MANAGER_SETUP_TOKEN?.trim();
+    if (requiredSetupToken) {
+      const providedHeader = request.headers['x-setup-token'];
+      const provided = Array.isArray(providedHeader)
+        ? providedHeader[0]?.trim() ?? ''
+        : (providedHeader ?? '').trim();
+      const expectedBuf = Buffer.from(requiredSetupToken, 'utf8');
+      const providedBuf = Buffer.from(provided, 'utf8');
+      if (
+        expectedBuf.length !== providedBuf.length ||
+        !crypto.timingSafeEqual(expectedBuf, providedBuf)
+      ) {
+        throw new AppError(
+          401,
+          ERROR_CODES.UNAUTHORIZED,
+          'Valid X-Setup-Token header is required because GATE_MANAGER_SETUP_TOKEN is configured.',
+        );
+      }
     }
 
     const body = parseOrThrow(setupInitializeRequestSchema, request.body ?? {});

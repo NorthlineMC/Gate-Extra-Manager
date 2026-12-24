@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { LogEntry, LogLevel, LogsResponse } from '@gate-manager/shared';
 
 // Matches ANSI escape sequences (SGR colors, cursor controls, etc.)
@@ -184,9 +186,39 @@ export class LogBuffer {
   private entries: LogEntry[] = [];
   private nextId = 1;
   private listeners = new Set<LogListener>();
+  private logFilePath: string | null = null;
+  private readonly maxLogFileBytes = 10 * 1024 * 1024; // 10 MiB
 
   constructor(maxEntries = 3000) {
     this.maxEntries = maxEntries;
+  }
+
+  public enableFilePersistence(filePath: string): void {
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      this.logFilePath = filePath;
+    } catch {
+      this.logFilePath = null;
+    }
+  }
+
+  private persistLine(rawLine: string): void {
+    if (!this.logFilePath) return;
+    const target = this.logFilePath;
+    try {
+      const st = fs.existsSync(target) ? fs.statSync(target) : null;
+      if (st && st.size >= this.maxLogFileBytes) {
+        const rotated = `${target}.1`;
+        try {
+          fs.renameSync(target, rotated);
+        } catch {
+          // ignore rotation failure
+        }
+      }
+      fs.appendFile(target, `${rawLine}\n`, 'utf8', () => undefined);
+    } catch {
+      // ignore persistence errors so logging never crashes the manager
+    }
   }
 
   public push(input: Omit<LogEntry, 'id'>): LogEntry {
@@ -204,6 +236,8 @@ export class LogBuffer {
     if (this.entries.length > this.maxEntries) {
       this.entries.splice(0, this.entries.length - this.maxEntries);
     }
+
+    this.persistLine(entry.raw);
 
     for (const listener of this.listeners) {
       try {

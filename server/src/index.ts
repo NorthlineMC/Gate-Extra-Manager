@@ -4,8 +4,10 @@ import { createApp } from './app.js';
 async function main(): Promise<void> {
   const port = Number(process.env.PORT || DEFAULT_MANAGER_PORT);
   const host = process.env.HOST || '0.0.0.0';
+  const dataDir = process.env.GATE_MANAGER_DATA_DIR || process.env.DATA_DIR || undefined;
 
   const { app, runtimeManager } = await createApp({
+    dataDir,
     enableBackgroundTimers: true,
     logger: process.env.LOG_HTTP === 'true',
     webPanelPort: port,

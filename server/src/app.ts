@@ -71,6 +71,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<GateMan
   await authStore.init();
 
   const logBuffer = new LogBuffer(3000);
+  logBuffer.enableFilePersistence(path.join(dataDir, 'logs', 'gate-manager.log'));
   const eventBus = new EventBus();
   const runtimeManager = new RuntimeManager(configStore, logBuffer, eventBus, {
     enableBackgroundTimers: options.enableBackgroundTimers ?? true,

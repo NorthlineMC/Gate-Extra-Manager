@@ -1,0 +1,30 @@
+[Unit]
+Description=Gate Extra Manager (Web Management Panel for Gate Extra)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gate
+Group=gate
+WorkingDirectory=/opt/gate-extra-manager
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=3001
+Environment=GATE_MANAGER_DATA_DIR=/opt/gate-extra-manager/data
+# Optional: set a one-time token to protect first-run initialization
+# Environment=GATE_MANAGER_SETUP_TOKEN=change-me
+ExecStart=/usr/bin/node /opt/gate-extra-manager/server/dist/index.js
+Restart=on-failure
+RestartSec=5s
+KillSignal=SIGTERM
+TimeoutStopSec=15s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/opt/gate-extra-manager/data
+# Uncomment if Gate needs to bind privileged ports (< 1024) as non-root:
+# AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

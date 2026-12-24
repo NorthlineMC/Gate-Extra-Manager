@@ -42,9 +42,22 @@ async function fileExists(p: string): Promise<boolean> {
   }
 }
 
+async function ensureExecutableOnPosix(filePath: string): Promise<void> {
+  if (process.platform === 'win32') return;
+  try {
+    const st = await fs.stat(filePath);
+    if ((st.mode & 0o111) === 0) {
+      await fs.chmod(filePath, 0o755);
+    }
+  } catch {
+    // Non-fatal: may be read-only or owned by another user; probeBinaryVersion will report accurately.
+  }
+}
+
 export async function probeBinaryVersion(
   binaryPath: string,
 ): Promise<{ ok: boolean; version: string; error: string }> {
+  await ensureExecutableOnPosix(binaryPath);
   try {
     const { stdout, stderr } = await execFileAsync(binaryPath, ['--version'], {
       timeout: 5000,
