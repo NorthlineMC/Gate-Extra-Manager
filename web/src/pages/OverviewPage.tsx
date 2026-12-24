@@ -29,9 +29,11 @@ import type {
   MetricsRange,
   PortRole,
   PortSummaryItem,
+  ProxyLine,
   RoutingState,
 } from '@gate-manager/shared';
 import { api, ApiClientError } from '../lib/api';
+import { listenersApi } from '../lib/listeners-api';
 import { QuickForwardWizard } from '../components/QuickForwardWizard';
 import {
   cn,
@@ -44,6 +46,7 @@ import { useI18n } from '../i18n';
 import { useToast } from '../context/ToastContext';
 import { useAppState } from '../context/AppStateContext';
 import {
+  Badge,
   Button,
   ConfirmModal,
   DataTable,
@@ -84,6 +87,8 @@ export const OverviewPage: React.FC = () => {
   const [routing, setRouting] = useState<RoutingState | null>(null);
   const [ports, setPorts] = useState<PortSummaryItem[]>([]);
   const [portsLoaded, setPortsLoaded] = useState(false);
+  const [listeners, setListeners] = useState<ProxyLine[]>([]);
+  const [togglingLineId, setTogglingLineId] = useState<string | null>(null);
   const [pingingKey, setPingingKey] = useState<string | null>(null);
   const [copiedConnect, setCopiedConnect] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'stop' | 'restart' | null>(null);
@@ -121,6 +126,15 @@ export const OverviewPage: React.FC = () => {
     }
   }, []);
 
+  const loadListeners = useCallback(async () => {
+    try {
+      const res = await listenersApi.getListeners(false);
+      setListeners(res.lines ?? []);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   useEffect(() => {
     void loadMetrics(range);
   }, [range, loadMetrics]);
@@ -128,13 +142,19 @@ export const OverviewPage: React.FC = () => {
   useEffect(() => {
     void loadRouting();
     void loadPorts();
-  }, [loadRouting, loadPorts]);
+    void loadListeners();
+  }, [loadRouting, loadPorts, loadListeners]);
 
   useEffect(() => {
-    return subscribeListenersChanged(() => {
+    return subscribeListenersChanged((payload) => {
+      if (payload.lines) {
+        setListeners(payload.lines);
+      } else {
+        void loadListeners();
+      }
       void loadPorts();
     });
-  }, [subscribeListenersChanged, loadPorts]);
+  }, [subscribeListenersChanged, loadPorts, loadListeners]);
 
   // Append real-time metric points from WebSocket
   useEffect(() => {
@@ -471,6 +491,7 @@ export const OverviewPage: React.FC = () => {
                 void loadMetrics(range);
                 void loadRouting();
                 void loadPorts();
+                void loadListeners();
               }}
             >
               <RefreshCw className="h-3.5 w-3.5" />
@@ -638,33 +659,45 @@ export const OverviewPage: React.FC = () => {
               : '—',
           },
           {
-            label: isLite ? t('overview.kpi.liteRoutes') : t('overview.kpi.backends'),
+            label: isZh ? '转发规则' : 'Forwarding Rules',
             value: (
               <span className="inline-flex items-center gap-2">
                 <MonoText size="md">
-                  {serversOnline} / {serversTotal}
+                  {listeners.filter((l) => l.runtimeStatus === 'active').length} / {listeners.length}
                 </MonoText>
                 <StatusDot
                   size="sm"
                   tone={
-                    serversTotal === 0 ? 'neutral' : unhealthyCount > 0 ? 'warn' : 'ok'
+                    listeners.some((l) => l.runtimeStatus === 'error')
+                      ? 'danger'
+                      : listeners.some((l) => l.runtimeStatus === 'active')
+                        ? 'ok'
+                        : 'neutral'
                   }
                   label={
-                    serversTotal === 0
-                      ? t('overview.kpi.noBackends')
-                      : unhealthyCount > 0
-                        ? t('overview.kpi.someOffline', { count: unhealthyCount })
-                        : t('overview.kpi.allHealthy')
+                    listeners.length === 0
+                      ? isZh
+                        ? '未配置'
+                        : 'None'
+                      : listeners.some((l) => l.runtimeStatus === 'error')
+                        ? isZh
+                          ? '存在异常'
+                          : 'Error'
+                        : isZh
+                          ? '运行正常'
+                          : 'Active'
                   }
                 />
               </span>
             ),
-            hint:
-              summary?.avgBackendLatencyMs !== null && summary?.avgBackendLatencyMs !== undefined
-                ? t('overview.kpi.avgLatency', {
-                    ms: Math.round(summary.avgBackendLatencyMs),
-                  })
-                : t('overview.kpi.avgLatencyUnavailable'),
+            hint: (
+              <Link
+                to="/listeners"
+                className="text-[11px] text-[var(--accent-fg)] hover:underline"
+              >
+                {isZh ? '管理转发规则 →' : 'Manage forwarding →'}
+              </Link>
+            ),
           },
           {
             label: t('overview.kpi.resources'),
@@ -675,76 +708,178 @@ export const OverviewPage: React.FC = () => {
             mono: true,
             hint:
               summary?.memoryMB !== null && summary?.memoryMB !== undefined
-                ? summary.goroutines !== null && summary.goroutines !== undefined
-                  ? t('overview.kpi.memoryAndGoroutines', {
-                      mem: summary.memoryMB.toFixed(1),
-                      goroutines: summary.goroutines,
-                    })
-                  : t('overview.kpi.memoryOnly', { mem: summary.memoryMB.toFixed(1) })
+                ? `${t('overview.kpi.memoryOnly', { mem: summary.memoryMB.toFixed(1) })}${
+                    hasThroughputSummary &&
+                    summary.ingressBytesPerSec !== null &&
+                    summary.egressBytesPerSec !== null
+                      ? ` · ${formatBandwidth(summary.ingressBytesPerSec + summary.egressBytesPerSec)}`
+                      : ''
+                  }`
                 : isExternal
                   ? t('overview.kpi.resourcesExternal')
                   : t('overview.kpi.resourcesStopped'),
           },
-          {
-            label: t('overview.bindAddr'),
-            value: status?.bind || '—',
-            mono: true,
-            hint: t('listeners.portRole.mcProxy'),
-          },
-          {
-            label: t('listeners.portRole.gateApi'),
-            value: status?.gateApi.bind || '—',
-            mono: true,
-            hint: apiLabel,
-          },
-          {
-            label: t('overview.kpi.throughput'),
-            value:
-              hasThroughputSummary &&
-              summary?.ingressBytesPerSec !== null &&
-              summary?.ingressBytesPerSec !== undefined &&
-              summary?.egressBytesPerSec !== null &&
-              summary?.egressBytesPerSec !== undefined
-                ? formatBandwidth(summary.ingressBytesPerSec + summary.egressBytesPerSec)
-                : '—',
-            mono: true,
-            hint: hasThroughputSummary
-              ? `↓ ${formatBandwidth(summary?.ingressBytesPerSec)} · ↑ ${formatBandwidth(summary?.egressBytesPerSec)}`
-              : t('overview.kpi.telemetryUnavailable'),
-          },
-          {
-            label: t('overview.onlineAuth'),
-            value:
-              status === null
-                ? '—'
-                : status.onlineMode
-                  ? t('overview.onlineAuthOn')
-                  : t('overview.onlineAuthOff'),
-            hint:
-              status?.connect.enabled && status.connect.endpoint ? (
-                <span className="inline-flex items-center gap-1">
-                  <MonoText muted size="xs" className="truncate">
-                    {status.connect.endpoint}
-                  </MonoText>
-                  <button
-                    type="button"
-                    onClick={handleCopyConnect}
-                    title={t('action.copy')}
-                    className="inline-flex h-4 w-4 items-center justify-center rounded-[3px] text-[var(--text-muted)] hover:bg-[var(--state-hover-bg)] hover:text-[var(--text-primary)]"
-                  >
-                    {copiedConnect ? (
-                      <Check className="h-3 w-3 text-[var(--status-ok)]" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                  </button>
-                </span>
-              ) : (
-                `${t('overview.connectEndpoint')}: ${t('overview.connectOff')}`
-              ),
-          },
         ]}
       />
+
+      {/* Primary Forwarding Rules Panel (front-and-center for everyday users) */}
+      <Panel padding="none">
+        <PanelHeader
+          title={isZh ? '转发规则' : 'Forwarding Rules'}
+          meta={
+            <MonoText muted size="xs">
+              {isZh ? `共 ${listeners.length} 条` : `${listeners.length} total`}
+            </MonoText>
+          }
+          actions={
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="primary" onClick={() => setQuickWizardOpen(true)}>
+                <Plus className="h-3.5 w-3.5" />
+                {isZh ? '创建转发' : 'Create Forward'}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => navigate('/listeners')}>
+                {isZh ? '全部规则' : 'Manage All'}
+              </Button>
+            </div>
+          }
+        />
+        {listeners.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-2.5 px-4 py-8 text-center">
+            <div className="text-[13px] font-medium text-[var(--text-primary)]">
+              {isZh ? '尚未创建任何服务器转发规则' : 'No forwarding rules configured yet'}
+            </div>
+            <div className="max-w-md text-[12px] text-[var(--text-secondary)]">
+              {isZh
+                ? '只需填写源服务器地址、源端口和对外转发端口，即可快速代理 Minecraft 服务器。'
+                : 'Enter a source server host, source port, and forward port to start proxying immediately.'}
+            </div>
+            <Button size="sm" variant="primary" onClick={() => setQuickWizardOpen(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              {isZh ? '立即创建转发' : 'Create First Forward'}
+            </Button>
+          </div>
+        ) : (
+          <DataTable>
+            <thead>
+              <tr>
+                <Th>{isZh ? '状态' : 'Status'}</Th>
+                <Th>{isZh ? '名称' : 'Name'}</Th>
+                <Th>{isZh ? '玩家连接端口' : 'Listen'}</Th>
+                <Th>{isZh ? '源服务器' : 'Target'}</Th>
+                <Th>{isZh ? '源站延迟' : 'Latency'}</Th>
+                <Th align="right">{isZh ? '操作' : 'Action'}</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {listeners.map((line) => {
+                const isWildcard = line.listenHost === '0.0.0.0' || line.listenHost === '::';
+                const domain = line.hosts.find((h) => h && h !== '*');
+                const connectText = domain
+                  ? line.listenPort === 25565
+                    ? domain
+                    : `${domain}:${line.listenPort}`
+                  : isWildcard
+                    ? `:${line.listenPort}`
+                    : `${line.listenHost}:${line.listenPort}`;
+                const stTone: StatusTone =
+                  !line.enabled || line.runtimeStatus === 'disabled'
+                    ? 'neutral'
+                    : line.runtimeStatus === 'active'
+                      ? 'ok'
+                      : line.runtimeStatus === 'error'
+                        ? 'danger'
+                        : 'warn';
+                const stLabel =
+                  !line.enabled || line.runtimeStatus === 'disabled'
+                    ? isZh
+                      ? '已停用'
+                      : 'Disabled'
+                    : line.runtimeStatus === 'active'
+                      ? isZh
+                        ? '运行中'
+                        : 'Running'
+                      : line.runtimeStatus === 'error'
+                        ? isZh
+                          ? '配置异常'
+                          : 'Error'
+                        : isZh
+                          ? '已保存（未启动）'
+                          : 'Saved (Stopped)';
+
+                return (
+                  <tr key={line.id}>
+                    <Td>
+                      <StatusDot size="sm" tone={stTone} label={stLabel} />
+                    </Td>
+                    <Td>
+                      <span className="font-medium text-[var(--text-primary)]">{line.name}</span>
+                      {line.hypixelOptimization && (
+                        <Badge variant="info" className="ml-1.5">
+                          Hypixel
+                        </Badge>
+                      )}
+                    </Td>
+                    <Td>
+                      <span className="inline-flex items-center gap-1.5">
+                        <MonoText size="xs">{connectText}</MonoText>
+                        <button
+                          type="button"
+                          title={isZh ? '复制连接地址' : 'Copy'}
+                          onClick={async () => {
+                            const ok = await copyToClipboard(connectText);
+                            if (ok) toast.success(t('action.copied'), connectText);
+                          }}
+                          className="inline-flex h-5 w-5 items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--state-hover-bg)] hover:text-[var(--text-primary)]"
+                        >
+                          <Copy className="h-3 w-3" />
+                        </button>
+                      </span>
+                    </Td>
+                    <Td>
+                      <MonoText size="xs" muted>
+                        {line.targetHost}:{line.targetPort}
+                      </MonoText>
+                    </Td>
+                    <Td>
+                      <PingBars
+                        latencyMs={line.targetHealth?.latencyMs ?? null}
+                        status={line.targetHealth?.status ?? 'unknown'}
+                      />
+                    </Td>
+                    <Td align="right">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={togglingLineId === line.id}
+                        onClick={async () => {
+                          setTogglingLineId(line.id);
+                          try {
+                            if (line.enabled) {
+                              await listenersApi.disableListener(line.id);
+                            } else {
+                              await listenersApi.enableListener(line.id);
+                            }
+                            await loadListeners();
+                          } catch (err) {
+                            toast.error(
+                              t('toast.error'),
+                              err instanceof ApiClientError ? err.message : String(err),
+                            );
+                          } finally {
+                            setTogglingLineId(null);
+                          }
+                        }}
+                      >
+                        {line.enabled ? (isZh ? '停用' : 'Disable') : isZh ? '启用' : 'Enable'}
+                      </Button>
+                    </Td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </DataTable>
+        )}
+      </Panel>
 
       {/* 2 Flat Telemetry Charts */}
       <div className="space-y-3">
@@ -1377,6 +1512,7 @@ export const OverviewPage: React.FC = () => {
           void refreshStatus();
           void loadRouting();
           void loadPorts();
+          void loadListeners();
         }}
       />
     </div>

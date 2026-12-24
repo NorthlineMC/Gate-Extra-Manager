@@ -3,8 +3,8 @@ import type { TranslationKey } from './zh-CN';
 export const enUS: Record<TranslationKey, string> = {
   // App & Brand
   'app.name': 'Gate Extra Manager',
-  'app.subtitle': 'Gate Proxy Control Panel',
-  'app.title': 'Gate Manager',
+  'app.subtitle': 'Gate Extra Control Panel',
+  'app.title': 'Gate Extra Manager',
   'app.collapseSidebar': 'Collapse sidebar',
   'app.expandSidebar': 'Expand sidebar',
   'app.openMenu': 'Open navigation menu',
@@ -13,12 +13,12 @@ export const enUS: Record<TranslationKey, string> = {
   'nav.groupProxy': 'Proxy',
   'nav.groupOps': 'Operations',
   'nav.overview': 'Overview',
-  'nav.listeners': 'Proxy Listeners',
-  'nav.routing': 'Proxy & Routing',
-  'nav.players': 'Online Players',
+  'nav.listeners': 'Forwarding',
+  'nav.routing': 'Advanced Routing',
+  'nav.players': 'Players',
   'nav.motd': 'Server List',
-  'nav.console': 'Console',
-  'nav.config': 'Config File',
+  'nav.console': 'Logs',
+  'nav.config': 'Config',
   'nav.settings': 'Settings',
 
   // Modes & Status

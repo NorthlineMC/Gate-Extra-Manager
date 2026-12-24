@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
-  ArrowRight,
   Check,
   ChevronDown,
   ChevronRight,
@@ -42,13 +40,11 @@ interface QuickForwardWizardProps {
 
 /**
  * Parses pasted "host:port" or "[ipv6]:port" strings into { host, port }.
- * Returns null if the input does not contain a valid trailing port.
  */
 function parsePastedHostPort(raw: string): { host: string; port: number } | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
-  // Bracketed IPv6: [::1]:25565
   const ipv6Match = /^\[([^\]]+)\]:(\d{1,5})$/.exec(trimmed);
   if (ipv6Match) {
     const port = Number(ipv6Match[2]);
@@ -58,7 +54,6 @@ function parsePastedHostPort(raw: string): { host: string; port: number } | null
     return null;
   }
 
-  // Standard IPv4 or domain:port (must have exactly one colon)
   const firstColon = trimmed.indexOf(':');
   const lastColon = trimmed.lastIndexOf(':');
   if (firstColon > 0 && firstColon === lastColon) {
@@ -84,48 +79,42 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
   const toast = useToast();
   const { status, refreshStatus } = useAppState();
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-
-  // Step 1: Source server
-  const [name, setName] = useState('');
+  // Essential fields (only 3 required inputs: targetHost, targetPort, listenPort)
   const [targetHost, setTargetHost] = useState('');
   const [targetPort, setTargetPort] = useState('25565');
+  const [listenPort, setListenPort] = useState('25565');
   const [testingTarget, setTestingTarget] = useState(false);
   const [targetPing, setTargetPing] = useState<PingResult | null>(null);
 
-  // Step 2: Forwarding config
+  // Collapsible advanced fields (hidden by default for everyday users)
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [name, setName] = useState('');
   const [listenHost, setListenHost] = useState('0.0.0.0');
-  const [listenPort, setListenPort] = useState('25565');
   const [matchDomain, setMatchDomain] = useState('');
   const [hypixelOptimization, setHypixelOptimization] = useState(false);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [modifyVirtualHost, setModifyVirtualHost] = useState(false);
   const [proxyProtocol, setProxyProtocol] = useState(false);
   const [cachePingTTL, setCachePingTTL] = useState('10s');
 
-  // Validation
+  // Live validation & apply state
   const [validating, setValidating] = useState(false);
   const [validation, setValidation] = useState<ListenerValidationResult | null>(null);
-
-  // Step 3: Apply & result
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [result, setResult] = useState<QuickForwardResponse | null>(null);
   const [copiedAddr, setCopiedAddr] = useState(false);
 
-  // Reset wizard when opened
   useEffect(() => {
     if (!open) return;
-    setStep(1);
-    setName('');
     setTargetHost('');
     setTargetPort('25565');
-    setTargetPing(null);
-    setListenHost('0.0.0.0');
     setListenPort('25565');
+    setTargetPing(null);
+    setAdvancedOpen(false);
+    setName('');
+    setListenHost('0.0.0.0');
     setMatchDomain('');
     setHypixelOptimization(false);
-    setAdvancedOpen(false);
     setModifyVirtualHost(false);
     setProxyProtocol(false);
     setCachePingTTL('10s');
@@ -138,7 +127,7 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
   const parsedTargetPort = Number(targetPort);
   const parsedListenPort = Number(listenPort);
 
-  const step1Valid =
+  const sourceValid =
     targetHost.trim().length > 0 &&
     Number.isInteger(parsedTargetPort) &&
     parsedTargetPort >= 1 &&
@@ -146,7 +135,7 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
 
   const candidateLine = useMemo<ProxyLineInput | null>(() => {
     if (
-      !step1Valid ||
+      !sourceValid ||
       !listenHost.trim() ||
       !Number.isInteger(parsedListenPort) ||
       parsedListenPort < 1 ||
@@ -173,7 +162,7 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
       cachePingTTL: cachePingTTL.trim() || '10s',
     };
   }, [
-    step1Valid,
+    sourceValid,
     listenHost,
     parsedListenPort,
     matchDomain,
@@ -186,7 +175,6 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
     cachePingTTL,
   ]);
 
-  // Live pre-save port & conflict validation in Step 2
   const runValidation = useCallback(async () => {
     if (!candidateLine) {
       setValidation(null);
@@ -204,12 +192,12 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
   }, [candidateLine]);
 
   useEffect(() => {
-    if (!open || step !== 2) return;
+    if (!open || result) return;
     const timer = window.setTimeout(() => {
       void runValidation();
-    }, 280);
+    }, 300);
     return () => window.clearTimeout(timer);
-  }, [open, step, runValidation]);
+  }, [open, result, runValidation]);
 
   const handleTargetHostChange = (val: string) => {
     const parsed = parsePastedHostPort(val);
@@ -224,7 +212,7 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
   };
 
   const handleTestTarget = async () => {
-    if (!step1Valid) return;
+    if (!sourceValid) return;
     setTestingTarget(true);
     setTargetPing(null);
     try {
@@ -238,7 +226,7 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
         );
       } else {
         toast.warn(
-          isZh ? '源服务器连接失败' : 'Source server unreachable',
+          isZh ? '源服务器无法连接' : 'Source server unreachable',
           res.error || res.status,
         );
       }
@@ -261,11 +249,16 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
     [validation],
   );
 
-  const canProceedStep2 =
-    candidateLine !== null && !validating && validation !== null && validationErrors.length === 0;
+  const canSubmit =
+    candidateLine !== null &&
+    !validating &&
+    !applying &&
+    validation !== null &&
+    validationErrors.length === 0;
 
-  const handleApply = async () => {
-    if (!candidateLine) return;
+  const handleApply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canSubmit || !candidateLine) return;
     setApplying(true);
     setApplyError(null);
     try {
@@ -285,15 +278,12 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
       });
       setResult(res);
       await refreshStatus();
-      toast.success(
-        isZh ? '转发规则已生效' : 'Forwarding rule active',
-        res.connectAddress,
-      );
+      toast.success(isZh ? '转发规则已生效' : 'Forwarding rule active', res.connectAddress);
       onCreated?.(res);
     } catch (err) {
       const msg = err instanceof ApiClientError ? err.message : String(err);
       setApplyError(msg);
-      toast.error(isZh ? '创建转发失败（已回滚变更）' : 'Apply failed (rolled back)', msg);
+      toast.error(isZh ? '创建失败（已自动回滚）' : 'Apply failed (rolled back)', msg);
     } finally {
       setApplying(false);
     }
@@ -303,7 +293,7 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
     const ok = await copyToClipboard(addr);
     if (ok) {
       setCopiedAddr(true);
-      toast.success(isZh ? '已复制玩家连接地址' : 'Copied connect address', addr);
+      toast.success(isZh ? '已复制连接地址' : 'Copied connect address', addr);
       window.setTimeout(() => setCopiedAddr(false), 1800);
     }
   };
@@ -311,17 +301,11 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
   const gateApiBind = status?.gateApi.bind || '127.0.0.1:9090';
   const webPanelPort = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
 
-  const steps = [
-    { num: 1 as const, label: isZh ? '源服务器' : 'Source Server' },
-    { num: 2 as const, label: isZh ? '转发配置' : 'Forwarding' },
-    { num: 3 as const, label: isZh ? '确认并应用' : 'Confirm & Apply' },
-  ];
-
   return (
     <Modal
       open={open}
       onClose={applying ? () => undefined : onClose}
-      title={isZh ? '快速创建转发' : 'Quick Create Forward'}
+      title={isZh ? '创建服务器转发' : 'Create Server Forward'}
       size="lg"
       footer={
         result ? (
@@ -332,308 +316,194 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
           </div>
         ) : (
           <div className="flex items-center justify-between gap-2">
-            <div>
-              {step > 1 && (
-                <Button
-                  variant="secondary"
-                  disabled={applying}
-                  onClick={() => setStep((s) => (s === 3 ? 2 : 1))}
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  {isZh ? '上一步' : 'Back'}
-                </Button>
-              )}
-            </div>
+            <span className="text-[12px] text-[var(--text-muted)]">
+              {status?.runtimeState === 'running'
+                ? isZh
+                  ? '保存后将热重载生效，不影响已有线路'
+                  : 'Hot-reloads without disrupting existing routes'
+                : isZh
+                  ? '保存后将自动启动转发服务并生效'
+                  : 'Auto-starts Gate Extra and applies immediately'}
+            </span>
             <div className="flex items-center gap-2">
               <Button variant="secondary" disabled={applying} onClick={onClose}>
                 {isZh ? '取消' : 'Cancel'}
               </Button>
-              {step === 1 && (
-                <Button variant="primary" disabled={!step1Valid} onClick={() => setStep(2)}>
-                  {isZh ? '下一步' : 'Next'}
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Button>
-              )}
-              {step === 2 && (
-                <Button
-                  variant="primary"
-                  disabled={!canProceedStep2}
-                  onClick={() => {
-                    setApplyError(null);
-                    setStep(3);
-                  }}
-                >
-                  {isZh ? '下一步' : 'Next'}
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Button>
-              )}
-              {step === 3 && (
-                <Button variant="primary" disabled={applying} onClick={() => void handleApply()}>
-                  {applying && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {applying
-                    ? isZh
-                      ? '正在应用并验证…'
-                      : 'Applying & verifying…'
-                    : isZh
-                      ? '确认并应用'
-                      : 'Confirm & Apply'}
-                </Button>
-              )}
+              <Button
+                variant="primary"
+                disabled={!canSubmit}
+                onClick={(e) => void handleApply(e)}
+              >
+                {applying && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {applying
+                  ? isZh
+                    ? '正在应用并验证…'
+                    : 'Applying…'
+                  : isZh
+                    ? '创建并启用'
+                    : 'Create & Enable'}
+              </Button>
             </div>
           </div>
         )
       }
     >
-      {/* Compact step bar */}
-      <div className="mb-4 grid grid-cols-3 border border-[var(--border-default)] rounded-[6px] overflow-hidden bg-[var(--bg-subtle)]">
-        {steps.map((s, idx) => {
-          const isCurrent = step === s.num && !result;
-          const isDone = step > s.num || Boolean(result);
-          return (
-            <div
-              key={s.num}
-              className={`flex items-center gap-2 px-3 py-2 text-[12px] ${
-                idx > 0 ? 'border-l border-[var(--border-default)]' : ''
-              } ${isCurrent ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium' : 'text-[var(--text-secondary)]'}`}
+      {!result ? (
+        <form onSubmit={(e) => void handleApply(e)} className="space-y-4">
+          {/* Primary 3-field setup: Source Host, Source Port, Forward Port */}
+          <div className="space-y-3">
+            <FormRow
+              layout="top"
+              required
+              label={isZh ? '源服务器地址与端口' : 'Source Server Address & Port'}
+              hint={
+                isZh
+                  ? '支持直接粘贴 IP:端口 或 域名:端口（例如 play.example.com:62308）自动拆分'
+                  : 'Paste host:port (e.g. play.example.com:62308) to auto-parse'
+              }
             >
-              <span
-                className={`inline-flex h-5 w-5 items-center justify-center rounded-[4px] text-[11px] font-mono ${
-                  isDone
-                    ? 'bg-[var(--status-ok)] text-white'
-                    : isCurrent
-                      ? 'bg-[var(--accent)] text-white'
-                      : 'border border-[var(--border-default)] text-[var(--text-muted)]'
-                }`}
-              >
-                {isDone ? <Check className="h-3 w-3" /> : s.num}
-              </span>
-              <span>{s.label}</span>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Step 1: Source server */}
-      {step === 1 && (
-        <div className="space-y-3">
-          <FormRow
-            label={isZh ? '服务器名称' : 'Server Name'}
-            hint={isZh ? '可选，留空自动使用目标地址或域名' : 'Optional; defaults to target address or domain'}
-          >
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={isZh ? '例如：生存服、Hypixel 加速线路' : 'e.g. Survival, Hypixel Route'}
-            />
-          </FormRow>
-
-          <FormRow
-            label={isZh ? '源服务器地址' : 'Source Server Host'}
-            hint={
-              isZh
-                ? '支持直接粘贴 IP:端口 或 域名:端口（如 play.example.com:62308）自动拆分'
-                : 'Paste host:port (e.g. play.example.com:62308) to auto-parse'
-            }
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div className="sm:col-span-2">
+              <div className="flex flex-col gap-2 sm:flex-row">
                 <Input
+                  mono
                   value={targetHost}
                   onChange={(e) => handleTargetHostChange(e.target.value)}
-                  placeholder="127.0.0.1 或 mc.example.com:62308"
-                  className="font-mono"
+                  placeholder={isZh ? '例如 127.0.0.1 或 play.example.com:62308' : 'e.g. 127.0.0.1 or play.example.com:62308'}
+                  className="flex-1"
+                  required
                 />
-              </div>
-              <Input
-                type="number"
-                min={1}
-                max={65535}
-                value={targetPort}
-                onChange={(e) => {
-                  setTargetPort(e.target.value);
-                  setTargetPing(null);
-                }}
-                placeholder="25565"
-                className="font-mono"
-              />
-            </div>
-          </FormRow>
-
-          <div className="flex items-center justify-between border-t border-[var(--border-muted)] pt-3">
-            <span className="text-[12px] text-[var(--text-secondary)]">
-              {isZh
-                ? '检测目标服务器 TCP 连通性与 Minecraft 列表状态 (SLP)'
-                : 'Test TCP connectivity and Minecraft Server List Ping (SLP)'}
-            </span>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={!step1Valid || testingTarget}
-              onClick={() => void handleTestTarget()}
-            >
-              {testingTarget ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Radio className="h-3.5 w-3.5" />
-              )}
-              {isZh ? '测试连接' : 'Test Connection'}
-            </Button>
-          </div>
-
-          {targetPing && (
-            <div className="rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3 space-y-2 text-[12px]">
-              <div className="flex items-center justify-between gap-2">
-                <StatusDot
-                  tone={targetPing.status === 'online' ? 'ok' : targetPing.status === 'degraded' ? 'warn' : 'danger'}
-                  label={
-                    targetPing.status === 'online'
-                      ? isZh
-                        ? '源服务器在线'
-                        : 'Source online'
-                      : targetPing.status === 'degraded'
-                        ? isZh
-                          ? 'TCP 可达（SLP 异常）'
-                          : 'TCP reachable (SLP degraded)'
-                        : isZh
-                          ? '无法连接源服务器'
-                          : 'Source unreachable'
-                  }
+                <Input
+                  mono
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={targetPort}
+                  onChange={(e) => {
+                    setTargetPort(e.target.value);
+                    setTargetPing(null);
+                  }}
+                  placeholder="25565"
+                  className="w-full sm:w-28"
+                  required
                 />
-                <div className="flex items-center gap-3 text-[var(--text-secondary)]">
-                  <span>
-                    {isZh ? '延迟' : 'Latency'}:{' '}
-                    <MonoText>
-                      {targetPing.latencyMs !== null ? `${Math.round(targetPing.latencyMs)} ms` : '—'}
-                    </MonoText>
-                  </span>
-                  {targetPing.versionName && (
-                    <span>
-                      {isZh ? '版本' : 'Version'}: <MonoText>{targetPing.versionName}</MonoText>
-                    </span>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={!sourceValid || testingTarget}
+                  onClick={() => void handleTestTarget()}
+                >
+                  {testingTarget ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Radio className="h-3.5 w-3.5" />
                   )}
-                  {targetPing.onlinePlayers !== null && targetPing.maxPlayers !== null && (
+                  {isZh ? '测试连接' : 'Test'}
+                </Button>
+              </div>
+            </FormRow>
+
+            {targetPing && (
+              <div className="rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-2.5 space-y-1.5 text-[12px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <StatusDot
+                    tone={
+                      targetPing.status === 'online'
+                        ? 'ok'
+                        : targetPing.status === 'degraded'
+                          ? 'warn'
+                          : 'danger'
+                    }
+                    label={
+                      targetPing.status === 'online'
+                        ? isZh
+                          ? '源服务器在线'
+                          : 'Source online'
+                        : targetPing.status === 'degraded'
+                          ? isZh
+                            ? 'TCP 可达'
+                            : 'TCP reachable'
+                          : isZh
+                            ? '无法连接源服务器'
+                            : 'Source unreachable'
+                    }
+                  />
+                  <div className="flex items-center gap-3 text-[var(--text-secondary)]">
                     <span>
-                      {isZh ? '在线' : 'Players'}:{' '}
+                      {isZh ? '延迟' : 'Ping'}:{' '}
+                      <MonoText>
+                        {targetPing.latencyMs !== null ? `${Math.round(targetPing.latencyMs)} ms` : '—'}
+                      </MonoText>
+                    </span>
+                    {targetPing.versionName && (
+                      <span>
+                        <MonoText>{targetPing.versionName}</MonoText>
+                      </span>
+                    )}
+                    {targetPing.onlinePlayers !== null && targetPing.maxPlayers !== null && (
                       <MonoText>
                         {targetPing.onlinePlayers}/{targetPing.maxPlayers}
                       </MonoText>
-                    </span>
-                  )}
+                    )}
+                  </div>
                 </div>
+                {targetPing.motd && (
+                  <div className="rounded-[4px] border border-[var(--border-muted)] bg-[var(--bg-inset)] px-2.5 py-1.5">
+                    <MinecraftText text={targetPing.motd} />
+                  </div>
+                )}
+                {targetPing.error && (
+                  <div className="font-mono text-[11px] text-[var(--status-danger)]">
+                    {targetPing.error}
+                  </div>
+                )}
               </div>
-              {targetPing.motd && (
-                <div className="rounded-[4px] border border-[var(--border-muted)] bg-[var(--bg-inset)] px-2.5 py-1.5">
-                  <MinecraftText text={targetPing.motd} />
-                </div>
-              )}
-              {targetPing.error && (
-                <div className="text-[var(--status-danger)] font-mono text-[11px]">
-                  {targetPing.error}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+            )}
 
-      {/* Step 2: Forwarding config */}
-      {step === 2 && (
-        <div className="space-y-3">
-          <FormRow
-            label={isZh ? '代理监听地址与端口' : 'Proxy Listen Address & Port'}
-            hint={
-              isZh
-                ? '面向玩家开放的 Minecraft 代理监听端口（默认 0.0.0.0:25565）'
-                : 'Minecraft proxy listener port exposed to players (default 0.0.0.0:25565)'
-            }
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div className="sm:col-span-2">
-                <Input
-                  value={listenHost}
-                  onChange={(e) => setListenHost(e.target.value)}
-                  placeholder="0.0.0.0"
-                  className="font-mono"
-                />
-              </div>
+            <FormRow
+              layout="top"
+              required
+              label={isZh ? '对外转发端口' : 'Forward Listen Port'}
+              hint={
+                isZh
+                  ? '玩家连接本机时使用的端口（默认 25565）；不同服务器请使用不同端口，或在高级设置中填写不同域名复用同一端口'
+                  : 'Port players connect to (default 25565). Use distinct ports or set domains in Advanced to share one port.'
+              }
+            >
               <Input
+                mono
                 type="number"
                 min={1}
                 max={65535}
                 value={listenPort}
                 onChange={(e) => setListenPort(e.target.value)}
                 placeholder="25565"
-                className="font-mono"
+                className="w-full sm:w-40"
+                required
               />
-            </div>
-          </FormRow>
-
-          <FormRow
-            label={isZh ? '匹配域名（可选）' : 'Match Domain (Optional)'}
-            hint={
-              isZh
-                ? '留空则该端口所有流量直接转发；填写域名（如 play.example.com）则启用单端口多域名分流'
-                : 'Leave empty for full-port forwarding, or specify a domain for single-port multi-domain routing'
-            }
-          >
-            <Input
-              value={matchDomain}
-              onChange={(e) => setMatchDomain(e.target.value)}
-              placeholder={isZh ? '留空表示不限域名 (*)，或输入 play.example.com' : 'Empty for *, or play.example.com'}
-              className="font-mono"
-            />
-          </FormRow>
-
-          <div className="flex items-start justify-between gap-3 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3 py-2.5">
-            <div className="space-y-0.5">
-              <div className="text-[13px] font-medium text-[var(--text-primary)]">
-                {isZh ? 'Hypixel 优化' : 'Hypixel Optimization'}
-              </div>
-              <div className="text-[12px] text-[var(--text-secondary)]">
-                {isZh
-                  ? '重写握手域名与目标端口（保留 FML 标记）、自动解析 _minecraft._tcp SRV 记录并关闭 PROXY Protocol。默认关闭，不影响普通服务器。'
-                  : 'Rewrites handshake host & port (preserving FML tags), resolves _minecraft._tcp SRV records, and disables PROXY Protocol. Off by default.'}
-              </div>
-            </div>
-            <Switch
-              checked={hypixelOptimization}
-              onChange={(v) => {
-                setHypixelOptimization(v);
-                if (v) {
-                  setModifyVirtualHost(true);
-                  setProxyProtocol(false);
-                }
-              }}
-            />
+            </FormRow>
           </div>
 
-          {/* 4-port role distinction summary */}
-          <div className="rounded-[6px] border border-[var(--border-muted)] bg-[var(--bg-surface)] px-3 py-2 text-[12px]">
-            <div className="mb-1.5 font-medium text-[var(--text-secondary)]">
-              {isZh ? '端口角色区分' : 'Port Role Summary'}
+          {/* Live forwarding relationship preview */}
+          {sourceValid && (
+            <div className="flex flex-wrap items-center gap-2 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3 py-2 text-[12px] font-mono text-[var(--text-primary)]">
+              <span className="text-[var(--text-secondary)]">{isZh ? '转发链路' : 'Route'}:</span>
+              <span>{isZh ? '玩家' : 'Player'}</span>
+              {matchDomain.trim() && matchDomain.trim() !== '*' && (
+                <Badge variant="default">{matchDomain.trim()}</Badge>
+              )}
+              <span className="text-[var(--text-muted)]">→</span>
+              <span>
+                {isZh ? '代理服务器' : 'Proxy'}:{listenPort || '25565'}
+              </span>
+              <span className="text-[var(--text-muted)]">→</span>
+              <span>
+                {targetHost.trim()}:{targetPort}
+              </span>
+              {hypixelOptimization && <Badge variant="info">Hypixel</Badge>}
             </div>
-            <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-              <div className="flex justify-between">
-                <span className="text-[var(--text-muted)]">{isZh ? '代理监听端口' : 'Proxy Listen'}</span>
-                <MonoText>{`${listenHost.trim() || '0.0.0.0'}:${listenPort || '25565'}`}</MonoText>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[var(--text-muted)]">{isZh ? '源服务器端口' : 'Source Target'}</span>
-                <MonoText>{`${targetHost.trim()}:${targetPort}`}</MonoText>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[var(--text-muted)]">{isZh ? 'Web 管理端口' : 'Web Panel'}</span>
-                <MonoText>{`:${webPanelPort}`}</MonoText>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[var(--text-muted)]">{isZh ? 'Gate 管理 API' : 'Gate Admin API'}</span>
-                <MonoText>{gateApiBind}</MonoText>
-              </div>
-            </div>
-          </div>
+          )}
 
-          {/* Collapsible Advanced Options */}
-          <div className="border-t border-[var(--border-muted)] pt-2">
+          {/* Collapsible Advanced Settings */}
+          <div className="border-t border-[var(--border-muted)] pt-2.5">
             <button
               type="button"
               onClick={() => setAdvancedOpen((v) => !v)}
@@ -644,151 +514,143 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
               ) : (
                 <ChevronRight className="h-3.5 w-3.5" />
               )}
-              {isZh ? '高级配置（默认透明 Lite 转发）' : 'Advanced Options (Lite transparent forwarding)'}
+              {isZh
+                ? '高级设置（名称、域名分流、Hypixel 优化、监听地址与协议选项）'
+                : 'Advanced Settings (Name, Domain Routing, Hypixel, Bind & Protocol)'}
             </button>
+
             {advancedOpen && (
-              <div className="mt-2.5 space-y-2.5 rounded-[6px] border border-[var(--border-muted)] bg-[var(--bg-subtle)] p-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-[12px] text-[var(--text-primary)]">
-                    {isZh ? '修改虚拟主机名 (modifyVirtualHost)' : 'Rewrite Virtual Host (modifyVirtualHost)'}
-                  </span>
+              <div className="mt-3 space-y-3 rounded-[6px] border border-[var(--border-muted)] bg-[var(--bg-subtle)] p-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <FormRow layout="top" label={isZh ? '规则名称（可选）' : 'Rule Name (Optional)'}>
+                    <Input
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder={isZh ? '留空自动使用目标地址' : 'Defaults to target address'}
+                    />
+                  </FormRow>
+                  <FormRow
+                    layout="top"
+                    label={isZh ? '匹配域名（可选）' : 'Match Domain (Optional)'}
+                    hint={isZh ? '填写域名可在同一端口按域名分流' : 'Share one port by domain'}
+                  >
+                    <Input
+                      mono
+                      value={matchDomain}
+                      onChange={(e) => setMatchDomain(e.target.value)}
+                      placeholder={isZh ? '留空匹配全部 (*)' : 'Empty for *'}
+                    />
+                  </FormRow>
+                </div>
+
+                <div className="flex items-start justify-between gap-3 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2">
+                  <div className="space-y-0.5">
+                    <div className="text-[12px] font-medium text-[var(--text-primary)]">
+                      {isZh ? '启用 Hypixel 优化' : 'Enable Hypixel Optimization'}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-secondary)]">
+                      {isZh
+                        ? '转发 Hypixel 时开启：自动重写握手域名与目标端口、解析 SRV 记录并关闭 PROXY Protocol；普通服务器无需开启。'
+                        : 'For Hypixel targets: rewrites handshake host/port, resolves SRV, disables PROXY Protocol. Off by default.'}
+                    </div>
+                  </div>
+                  <Switch
+                    checked={hypixelOptimization}
+                    onChange={(v) => {
+                      setHypixelOptimization(v);
+                      if (v) {
+                        setModifyVirtualHost(true);
+                        setProxyProtocol(false);
+                      }
+                    }}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <FormRow layout="top" label={isZh ? '监听网卡地址' : 'Listen Bind Address'}>
+                    <Input
+                      mono
+                      value={listenHost}
+                      onChange={(e) => setListenHost(e.target.value)}
+                      placeholder="0.0.0.0"
+                    />
+                  </FormRow>
+                  <FormRow layout="top" label={isZh ? '列表状态缓存时间' : 'Ping Cache TTL'}>
+                    <Input
+                      mono
+                      value={cachePingTTL}
+                      onChange={(e) => setCachePingTTL(e.target.value)}
+                      placeholder="10s"
+                    />
+                  </FormRow>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-5 pt-1">
                   <Switch
                     checked={hypixelOptimization ? true : modifyVirtualHost}
                     disabled={hypixelOptimization}
                     onChange={setModifyVirtualHost}
+                    label={isZh ? '重写虚拟主机名' : 'Rewrite Virtual Host'}
                   />
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[12px] text-[var(--text-primary)]">
-                    {isZh ? '向源服务器发送 PROXY Protocol' : 'Send PROXY Protocol to Source'}
-                  </span>
                   <Switch
                     checked={hypixelOptimization ? false : proxyProtocol}
                     disabled={hypixelOptimization}
                     onChange={setProxyProtocol}
+                    label={isZh ? '向后端发送 PROXY Protocol' : 'Send PROXY Protocol'}
                   />
                 </div>
-                <FormRow label={isZh ? 'Ping 缓存时间' : 'Ping Cache TTL'}>
-                  <Input
-                    value={cachePingTTL}
-                    onChange={(e) => setCachePingTTL(e.target.value)}
-                    placeholder="10s"
-                    className="font-mono"
-                  />
-                </FormRow>
+
+                <div className="border-t border-[var(--border-muted)] pt-2 text-[11px] text-[var(--text-muted)] flex flex-wrap gap-x-4 gap-y-1">
+                  <span>
+                    {isZh ? 'Web 面板' : 'Web Panel'}: <MonoText size="xs">:{webPanelPort}</MonoText>
+                  </span>
+                  <span>
+                    {isZh ? 'Gate 管理 API' : 'Gate API'}: <MonoText size="xs">{gateApiBind}</MonoText>
+                  </span>
+                </div>
               </div>
             )}
           </div>
 
-          {/* Live Validation Feedback */}
+          {/* Live Validation & Error Feedback */}
           <div className="space-y-1.5">
             {validating && (
               <div className="flex items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                {isZh ? '正在检测端口占用与配置冲突…' : 'Checking port availability and conflicts…'}
+                {isZh ? '正在校验端口可用性…' : 'Checking port availability…'}
               </div>
             )}
             {!validating && validation && validationErrors.length === 0 && (
               <InlineAlert variant="success">
-                {isZh
-                  ? '端口与配置校验通过，无端口占用或保留端口冲突。'
-                  : 'Port and conflict checks passed.'}
+                {isZh ? '端口校验通过，可以直接创建。' : 'Port check passed.'}
               </InlineAlert>
             )}
             {validationErrors.map((issue, i) => (
               <InlineAlert key={`err-${i}`} variant="danger">
-                <span className="font-mono text-[11px] mr-1.5">[{issue.code}]</span>
+                <span className="mr-1.5 font-mono text-[11px]">[{issue.code}]</span>
                 {issue.message}
               </InlineAlert>
             ))}
             {validationWarnings.map((issue, i) => (
               <InlineAlert key={`warn-${i}`} variant="warning">
-                <span className="font-mono text-[11px] mr-1.5">[{issue.code}]</span>
+                <span className="mr-1.5 font-mono text-[11px]">[{issue.code}]</span>
                 {issue.message}
               </InlineAlert>
             ))}
+            {applyError && (
+              <InlineAlert variant="danger">
+                <div className="font-medium">
+                  {isZh ? '应用失败，已自动回滚配置变更' : 'Apply failed — rolled back'}
+                </div>
+                <div className="mt-0.5 font-mono text-[11px]">{applyError}</div>
+              </InlineAlert>
+            )}
           </div>
-        </div>
-      )}
-
-      {/* Step 3: Confirm & Apply / Result */}
-      {step === 3 && !result && (
-        <div className="space-y-3">
-          <div className="rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3.5">
-            <div className="text-[12px] text-[var(--text-secondary)] mb-2">
-              {isZh ? '即将生效的转发链路' : 'Forwarding Chain Preview'}
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-[13px] font-mono text-[var(--text-primary)]">
-              <span>{isZh ? '玩家' : 'Player'}</span>
-              {matchDomain.trim() && matchDomain.trim() !== '*' && (
-                <Badge variant="default">{matchDomain.trim()}</Badge>
-              )}
-              <span className="text-[var(--text-muted)]">→</span>
-              <span className="rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-0.5">
-                {isZh ? '代理服务器' : 'Proxy'}:{parsedListenPort}
-              </span>
-              <span className="text-[var(--text-muted)]">→</span>
-              <span className="rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-0.5">
-                {targetHost.trim()}:{parsedTargetPort}
-              </span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 text-[12px]">
-            <div>
-              <div className="text-[var(--text-muted)]">{isZh ? '转发模式' : 'Mode'}</div>
-              <div className="mt-0.5 text-[var(--text-primary)]">
-                {matchDomain.trim() && matchDomain.trim() !== '*'
-                  ? isZh
-                    ? '单端口多域名分流 (Lite)'
-                    : 'Single-port Multi-domain (Lite)'
-                  : isZh
-                    ? '多端口独立转发 (Lite)'
-                    : 'Multi-port Forwarding (Lite)'}
-              </div>
-            </div>
-            <div>
-              <div className="text-[var(--text-muted)]">{isZh ? 'Hypixel 优化' : 'Hypixel Optimization'}</div>
-              <div className="mt-0.5 text-[var(--text-primary)]">
-                {hypixelOptimization ? (isZh ? '已启用' : 'Enabled') : isZh ? '未启用' : 'Disabled'}
-              </div>
-            </div>
-            <div>
-              <div className="text-[var(--text-muted)]">{isZh ? '监听绑定' : 'Listen Bind'}</div>
-              <MonoText className="mt-0.5 block">{`${listenHost.trim()}:${parsedListenPort}`}</MonoText>
-            </div>
-            <div>
-              <div className="text-[var(--text-muted)]">{isZh ? '应用方式' : 'Apply Strategy'}</div>
-              <div className="mt-0.5 text-[var(--text-primary)]">
-                {status?.runtimeState === 'running'
-                  ? isZh
-                    ? '增量热重载（不影响其他线路）'
-                    : 'Incremental hot-reload (other listeners unaffected)'
-                  : isZh
-                    ? '自动启动 Gate Extra 并应用'
-                    : 'Auto-start Gate Extra & apply'}
-              </div>
-            </div>
-          </div>
-
-          {applyError && (
-            <InlineAlert variant="danger">
-              <div className="font-medium mb-0.5">
-                {isZh ? '应用失败，已自动回滚配置变更' : 'Apply failed — configuration rolled back'}
-              </div>
-              <div className="font-mono text-[11px]">{applyError}</div>
-            </InlineAlert>
-          )}
-        </div>
-      )}
-
-      {/* Success Result */}
-      {result && (
+        </form>
+      ) : (
         <div className="space-y-3">
           <InlineAlert variant="success">
-            {isZh
-              ? '转发规则已创建并应用到 Gate Extra。'
-              : 'Forwarding rule created and applied to Gate Extra.'}
+            {isZh ? '转发规则已保存并实时生效。' : 'Forwarding rule saved and active.'}
           </InlineAlert>
 
           <div className="rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3.5 space-y-2">
@@ -812,24 +674,16 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
 
           <div className="grid grid-cols-2 gap-2 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 text-[12px]">
             <div>
-              <div className="text-[var(--text-muted)]">{isZh ? '端口监听状态' : 'Listener Status'}</div>
+              <div className="text-[var(--text-muted)]">{isZh ? '运行状态' : 'Listener Status'}</div>
               <div className="mt-1">
                 <StatusDot
                   tone={result.listenerActive ? 'ok' : 'warn'}
-                  label={
-                    result.listenerActive
-                      ? isZh
-                        ? '监听中'
-                        : 'Listening'
-                      : isZh
-                        ? '等待就绪'
-                        : 'Pending'
-                  }
+                  label={result.listenerActive ? (isZh ? '运行中' : 'Running') : isZh ? '已保存（等待监听）' : 'Saved (Pending)'}
                 />
               </div>
             </div>
             <div>
-              <div className="text-[var(--text-muted)]">{isZh ? '协议连通性验证' : 'Minecraft Protocol Check'}</div>
+              <div className="text-[var(--text-muted)]">{isZh ? '连通性检查' : 'Connectivity'}</div>
               <div className="mt-1">
                 {result.verification ? (
                   <StatusDot
@@ -846,21 +700,21 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
               </div>
             </div>
             <div>
-              <div className="text-[var(--text-muted)]">{isZh ? '热重载结果' : 'Reload Result'}</div>
+              <div className="text-[var(--text-muted)]">{isZh ? '生效方式' : 'Apply Mode'}</div>
               <div className="mt-0.5 text-[var(--text-primary)]">
                 {result.gateAutoStarted
                   ? isZh
-                    ? '已自动启动 Gate Extra'
-                    : 'Auto-started Gate Extra'
+                    ? '已自动启动并应用'
+                    : 'Auto-started & applied'
                   : result.hotReloaded
                     ? isZh
-                      ? `增量热重载（${result.unaffectedListeners.length} 个其他监听未受影响）`
+                      ? `增量热重载（${result.unaffectedListeners.length} 条其他监听未中断）`
                       : `Hot-reloaded (${result.unaffectedListeners.length} unaffected)`
                     : result.message}
               </div>
             </div>
             <div>
-              <div className="text-[var(--text-muted)]">{isZh ? '转发目标' : 'Forward Target'}</div>
+              <div className="text-[var(--text-muted)]">{isZh ? '源服务器' : 'Target'}</div>
               <MonoText className="mt-0.5 block">
                 {result.line.targetHost}:{result.line.targetPort}
               </MonoText>

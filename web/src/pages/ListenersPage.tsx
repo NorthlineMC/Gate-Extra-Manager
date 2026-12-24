@@ -45,11 +45,13 @@ import {
   Td,
   Textarea,
   Th,
+  UnderlineTabs,
   cn,
   type StatusTone,
 } from '../components/ui/Primitives';
 import { MinecraftText } from '../components/MinecraftText';
 import { QuickForwardWizard } from '../components/QuickForwardWizard';
+import { RoutingPage } from './RoutingPage';
 
 interface LineDraft {
   name: string;
@@ -232,11 +234,12 @@ const KNOWN_FORM_FIELDS = new Set([
   'cachePingTTL',
 ]);
 
-export function ListenersPage() {
+export function ListenersPage({ initialTab = 'forwarding' }: { initialTab?: 'forwarding' | 'advanced' } = {}) {
   const { t, locale } = useI18n();
   const isZh = locale === 'zh-CN';
   const toast = useToast();
   const { refreshStatus, subscribeListenersChanged, subscribeServerHealth } = useAppState();
+  const [sectionTab, setSectionTab] = useState<'forwarding' | 'advanced'>(initialTab);
   const [quickWizardOpen, setQuickWizardOpen] = useState(false);
 
   const [state, setState] = useState<ListenersState | null>(null);
@@ -606,42 +609,63 @@ export function ListenersPage() {
 
   return (
     <div className="space-y-4">
-      {/* Header with engine as plain text & consistent right-aligned toolbar actions */}
-      <PageHeader
-        title={t('listeners.title')}
-        meta={
-          state ? (
-            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span>
-                {t('listeners.engineLabel')}:{' '}
-                <strong className="font-medium text-[var(--text-primary)]">
-                  {engineLabel}
-                </strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {state.hotReloadSupported
-                  ? t('listeners.hotReloadSupported')
-                  : t('listeners.hotReloadUnsupported')}
-              </span>
-            </span>
-          ) : undefined
-        }
-        actions={
-          <>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setQuickWizardOpen(true)}
-            >
-              {isZh ? '快速创建转发' : 'Quick Forward'}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              loading={refreshing}
-              onClick={() => void loadData(true)}
-              leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+      <UnderlineTabs
+        activeId={sectionTab}
+        onChange={(id) => setSectionTab(id as 'forwarding' | 'advanced')}
+        tabs={[
+          {
+            id: 'forwarding',
+            label: isZh ? '端口转发' : 'Port Forwarding',
+            count: state?.lines.length,
+          },
+          {
+            id: 'advanced',
+            label: isZh ? '高级路由（经典 / 轻量）' : 'Advanced Routing',
+          },
+        ]}
+      />
+
+      {sectionTab === 'advanced' ? (
+        <RoutingPage />
+      ) : (
+        <>
+          {/* Header with engine as plain text & consistent right-aligned toolbar actions */}
+          <PageHeader
+            title={isZh ? '端口转发' : 'Port Forwarding'}
+            meta={
+              state ? (
+                <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span>
+                    {t('listeners.engineLabel')}:{' '}
+                    <strong className="font-medium text-[var(--text-primary)]">
+                      {engineLabel}
+                    </strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {state.hotReloadSupported
+                      ? t('listeners.hotReloadSupported')
+                      : t('listeners.hotReloadUnsupported')}
+                  </span>
+                </span>
+              ) : undefined
+            }
+            actions={
+              <>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => setQuickWizardOpen(true)}
+                  leftIcon={<Plus className="h-3.5 w-3.5" />}
+                >
+                  {isZh ? '创建转发' : 'Create Forward'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={refreshing}
+                  onClick={() => void loadData(true)}
+                  leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
             >
               {t('action.refresh')}
             </Button>
@@ -1412,6 +1436,8 @@ export function ListenersPage() {
           void refreshStatus();
         }}
       />
+        </>
+      )}
     </div>
   );
 }

@@ -10,7 +10,6 @@ import {
   LogOut,
   Menu,
   Moon,
-  Network,
   Play,
   RefreshCw,
   RotateCw,
@@ -48,7 +47,6 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { to: '/', icon: Activity, labelKey: 'nav.overview', end: true },
   { to: '/listeners', icon: GitBranch, labelKey: 'nav.listeners' },
-  { to: '/routing', icon: Network, labelKey: 'nav.routing' },
   { to: '/players', icon: Users, labelKey: 'nav.players' },
   { to: '/motd', icon: Sparkles, labelKey: 'nav.motd' },
   { to: '/console', icon: Terminal, labelKey: 'nav.console' },
@@ -122,9 +120,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   }, [userMenuOpen]);
 
   const currentNav =
-    NAV_ITEMS.find((item) =>
-      item.end ? location.pathname === item.to : location.pathname.startsWith(item.to),
-    ) ?? NAV_ITEMS[0];
+    location.pathname.startsWith('/routing')
+      ? NAV_ITEMS[1]
+      : (NAV_ITEMS.find((item) =>
+          item.end ? location.pathname === item.to : location.pathname.startsWith(item.to),
+        ) ?? NAV_ITEMS[0]);
 
   // Single source of truth derived from AppState.status
   const runtimeState = status?.runtimeState ?? 'stopped';

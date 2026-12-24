@@ -12,7 +12,6 @@ import { SetupPage } from './pages/SetupPage';
 import { LoginPage } from './pages/LoginPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { ListenersPage } from './pages/ListenersPage';
-import { RoutingPage } from './pages/RoutingPage';
 import { PlayersPage } from './pages/PlayersPage';
 import { MotdPage } from './pages/MotdPage';
 import { ConsolePage } from './pages/ConsolePage';
@@ -64,7 +63,7 @@ const AppGate: React.FC = () => {
           <Routes>
             <Route path="/" element={<OverviewPage />} />
             <Route path="/listeners" element={<ListenersPage />} />
-            <Route path="/routing" element={<RoutingPage />} />
+            <Route path="/routing" element={<ListenersPage initialTab="advanced" />} />
             <Route path="/players" element={<PlayersPage />} />
             <Route path="/motd" element={<MotdPage />} />
             <Route path="/console" element={<ConsolePage />} />
