@@ -16,10 +16,10 @@ Gate Extra Manager 是面向 [Minekube Gate](https://github.com/minekube/gate) �
 
 ## 核心功能
 
-- **快速服务器转发向导**：在概览、代理线路与代理与路由页面均可一键打开 3 步向导——支持粘贴 `IP:Port` / `Domain:Port` 自动解析、测试源服务器真实 TCP 与 Minecraft SLP（展示延迟、MOTD、版本与在线人数）、配置代理监听端口/可选域名/Hypixel 优化并实时校验端口占用与冲突、未启动时自动拉起 Gate Extra、增量热重载生效（失败自动回滚）并输出可复制的玩家连接地址。
-- **首次初始化与管理员认证**：首次访问自动执行环境检测（Node.js、系统架构、`data/` 目录写权限、Gate/Gate Extra 程序检测与端口状态），创建 scrypt 哈希管理员账号，全量 API 与 WebSocket (`?token=`) 强制鉴权，支持登录限流、可选 `GATE_MANAGER_SETUP_TOKEN` 防止未初始化远程接管以及面板内修改密码。
-- **单进程多监听器与路由管理**：
-  - 优先驱动 [Gate Extra](https://github.com/NorthlineMC/Gate-Extra) 原生单进程多监听器（`extra.listeners`），支持零中断增量热重载；在原版 `gate` 下自动回退至多实例 Lite 协调引擎。
+- **一键快速创建转发**：在概览与转发管理页面均可直接打开单页精简表单——普通用户只需填写源服务器地址（支持粘贴 `IP:Port` / `Domain:Port` 自动解析）、源端口和对外转发端口即可完成配置；支持即时测试源站真实 TCP 与 Minecraft SLP 状态，复杂选项（域名分流、Hypixel 优化、监听网卡与协议参数）默认折叠在高级设置中；保存时自动启动 Gate Extra 或增量热重载（失败自动回滚），并生成可一键复制的玩家连接地址。
+- **极简首次初始化与管理员认证**：单屏初始化自动检测运行环境、优先选用 `data/bin` 中的 `Gate Extra` 并将 Gate 管理 API 默认配置为 `127.0.0.1:9090`，首次进入只需设置管理员账号和密码即可开始使用（环境详情、安装来源与端口清单按需展开）；内置 scrypt 密码哈希、持久化 Bearer 会话、登录限流、WebSocket `?token=` 鉴权及可选 `GATE_MANAGER_SETUP_TOKEN` 远程接管防护。
+- **统一转发管理与高级路由**：
+  - 将**端口转发**（驱动 [Gate Extra](https://github.com/NorthlineMC/Gate-Extra) 原生单进程多监听器 `extra.listeners` 零中断热重载，原版 `gate` 自动回退多实例引擎）与**高级路由**（经典代理 `servers`/`try`/`forcedHosts` 与 Lite 路由）整合至单一「转发管理」导航项下。
   - 同时支持**多端口独立转发**与**单端口多域名分流**（精确域名、`*.domain`、通配 `*`）。
   - 保存前强制校验端口合法性（`1-65535`）、真实操作系统端口占用、重复监听、循环转发及保留端口冲突。
   - 支持为每条规则独立开关 **Hypixel 优化**（重写握手域名与目标端口并保留 FML 标记、自动解析 `_minecraft._tcp` SRV 记录、关闭 PROXY Protocol；默认关闭）。
