@@ -1296,7 +1296,7 @@ export const Toggle: React.FC<ToggleProps> = ({
       disabled={disabled}
       onClick={() => !disabled && onChange(!checked)}
       className={cn(
-        'relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-[6px] border transition-colors',
+        'relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-[6px] border p-[2px] transition-colors',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
         'disabled:pointer-events-none disabled:opacity-[var(--state-disabled-opacity)]',
         checked
@@ -1308,7 +1308,7 @@ export const Toggle: React.FC<ToggleProps> = ({
         aria-hidden="true"
         className={cn(
           'inline-block h-3 w-3 rounded-full bg-white transition-transform',
-          checked ? 'translate-x-[16px]' : 'translate-x-[2px]',
+          checked ? 'translate-x-[14px]' : 'translate-x-0',
         )}
       />
     </button>
