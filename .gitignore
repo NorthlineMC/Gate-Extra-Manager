@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+packages/shared/dist/
+server/dist/
+web/dist/
+*.tsbuildinfo
+
+# Runtime workspace data (Gate config, backups, downloaded binaries, logs, panel settings)
+data/
+
+# Logs & temporary files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Environment & IDE
+.env
+.env.local
+.env.*.local
+.vscode/*
+!.vscode/extensions.json
+.idea/

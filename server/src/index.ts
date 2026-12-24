@@ -1,0 +1,42 @@
+import { DEFAULT_MANAGER_PORT } from '@gate-manager/shared';
+import { createApp } from './app.js';
+
+async function main(): Promise<void> {
+  const port = Number(process.env.PORT || DEFAULT_MANAGER_PORT);
+  const host = process.env.HOST || '0.0.0.0';
+
+  const { app, runtimeManager } = await createApp({
+    enableBackgroundTimers: true,
+    logger: process.env.LOG_HTTP === 'true',
+    webPanelPort: port,
+    webPanelHost: host,
+  });
+
+  let shuttingDown = false;
+  const shutdown = async (signal: string): Promise<void> => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[gate-manager] Received ${signal}, shutting down gracefully...`);
+    try {
+      await runtimeManager.shutdown();
+      await app.close();
+      process.exit(0);
+    } catch (err) {
+      console.error('[gate-manager] Error during shutdown:', err);
+      process.exit(1);
+    }
+  };
+
+  process.once('SIGINT', () => void shutdown('SIGINT'));
+  process.once('SIGTERM', () => void shutdown('SIGTERM'));
+
+  await app.listen({ port, host });
+  console.log(
+    `[gate-manager] Server listening on http://${host}:${port} (runtimeMode=${runtimeManager.getRuntimeMode()})`,
+  );
+}
+
+main().catch((err) => {
+  console.error('[gate-manager] Fatal startup error:', err);
+  process.exit(1);
+});

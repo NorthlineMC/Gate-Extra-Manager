@@ -1,0 +1,140 @@
+import {
+  proxyLineInputSchema,
+  validateListenersRequestSchema,
+  type ProxyLineInput,
+} from '@gate-manager/shared';
+import type { FastifyInstance } from 'fastify';
+import type { RuntimeManager } from '../services/runtime-manager.js';
+import { ok, parseOrThrow } from '../utils/errors.js';
+
+export interface ListenersRoutesOptions {
+  runtimeManager: RuntimeManager;
+}
+
+function isDirectProxyLineInput(
+  body: unknown,
+): body is ProxyLineInput {
+  return (
+    typeof body === 'object' &&
+    body !== null &&
+    'listenPort' in body &&
+    'targetPort' in body &&
+    'mode' in body
+  );
+}
+
+/**
+ * Registers proxy listener management and port inventory endpoints:
+ * - GET    /api/v1/listeners
+ * - POST   /api/v1/listeners
+ * - PUT    /api/v1/listeners/:id
+ * - POST   /api/v1/listeners/:id/enable
+ * - POST   /api/v1/listeners/:id/disable
+ * - DELETE /api/v1/listeners/:id
+ * - POST   /api/v1/listeners/validate
+ * - GET    /api/v1/ports
+ */
+export async function registerListenersRoutes(
+  app: FastifyInstance,
+  runtimeManager: RuntimeManager,
+): Promise<void> {
+  const listenerManager = runtimeManager.getListenerManager();
+
+  app.get<{ Querystring: { refresh?: string } }>('/api/v1/listeners', async (request) => {
+    const forceRefreshHealth = request.query.refresh === 'true' || request.query.refresh === '1';
+    const state = await listenerManager.getState({ forceRefreshHealth });
+    return ok(state);
+  });
+
+  app.post('/api/v1/listeners', async (request, reply) => {
+    const parsed = parseOrThrow(proxyLineInputSchema, request.body ?? {});
+    const input: ProxyLineInput = {
+      ...parsed,
+      fallback: parsed.fallback
+        ? { ...parsed.fallback, motd: parsed.fallback.motd ?? '' }
+        : parsed.fallback,
+    };
+    const saved = await listenerManager.createLine(input);
+    return reply.status(201).send(ok(saved));
+  });
+
+  app.put<{ Params: { id: string } }>('/api/v1/listeners/:id', async (request) => {
+    const parsed = parseOrThrow(proxyLineInputSchema, request.body ?? {});
+    const input: ProxyLineInput = {
+      ...parsed,
+      fallback: parsed.fallback
+        ? { ...parsed.fallback, motd: parsed.fallback.motd ?? '' }
+        : parsed.fallback,
+    };
+    const saved = await listenerManager.updateLine(request.params.id, input);
+    return ok(saved);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/v1/listeners/:id/enable', async (request) => {
+    const saved = await listenerManager.setLineEnabled(request.params.id, true);
+    return ok(saved);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/v1/listeners/:id/disable', async (request) => {
+    const saved = await listenerManager.setLineEnabled(request.params.id, false);
+    return ok(saved);
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/v1/listeners/:id', async (request) => {
+    const saved = await listenerManager.deleteLine(request.params.id);
+    return ok(saved);
+  });
+
+  app.post('/api/v1/listeners/validate', async (request) => {
+    const body = request.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      parseOrThrow(validateListenersRequestSchema, body);
+    }
+
+    const rawObj = body as Record<string, unknown>;
+    if (isDirectProxyLineInput(rawObj)) {
+      const result = await listenerManager.validateCandidate({
+        line: rawObj as ProxyLineInput & { id?: string },
+      });
+      return ok(result);
+    }
+
+    if ('line' in rawObj || 'lines' in rawObj) {
+      const result = await listenerManager.validateCandidate({
+        line:
+          rawObj.line && typeof rawObj.line === 'object'
+            ? (rawObj.line as ProxyLineInput & { id?: string })
+            : undefined,
+        lines: Array.isArray(rawObj.lines)
+          ? (rawObj.lines as Array<ProxyLineInput & { id?: string }>)
+          : undefined,
+        excludeLineId:
+          typeof rawObj.excludeLineId === 'string' ? rawObj.excludeLineId : undefined,
+      });
+      return ok(result);
+    }
+
+    // Empty object validates current persisted lines
+    const result = await listenerManager.validateCandidate({});
+    return ok(result);
+  });
+
+  app.get('/api/v1/ports', async () => {
+    const ports = await listenerManager.getPortInventory();
+    return ok({
+      ports,
+      portInventory: ports,
+    });
+  });
+}
+
+/**
+ * Fastify plugin export for `app.register(listenersRoutes, { runtimeManager })`
+ * or direct invocation `await listenersRoutes(app, { runtimeManager })`.
+ */
+export async function listenersRoutes(
+  app: FastifyInstance,
+  opts: ListenersRoutesOptions,
+): Promise<void> {
+  await registerListenersRoutes(app, opts.runtimeManager);
+}
