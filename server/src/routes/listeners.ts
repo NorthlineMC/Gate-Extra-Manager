@@ -1,5 +1,6 @@
 import {
   proxyLineInputSchema,
+  quickForwardRequestSchema,
   validateListenersRequestSchema,
   type ProxyLineInput,
 } from '@gate-manager/shared';
@@ -117,6 +118,12 @@ export async function registerListenersRoutes(
     // Empty object validates current persisted lines
     const result = await listenerManager.validateCandidate({});
     return ok(result);
+  });
+
+  app.post('/api/v1/listeners/quick-forward', async (request, reply) => {
+    const parsed = parseOrThrow(quickForwardRequestSchema, request.body ?? {});
+    const result = await listenerManager.quickForward(parsed);
+    return reply.status(201).send(ok(result));
   });
 
   app.get('/api/v1/ports', async () => {

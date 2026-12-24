@@ -15,6 +15,8 @@ import {
   type PortSummaryItem,
   type ProxyLine,
   type ProxyLineInput,
+  type QuickForwardRequest,
+  type QuickForwardResponse,
 } from '@gate-manager/shared';
 import type { IGateRuntimeAdapter } from '../adapters/types.js';
 import { AppError } from '../utils/errors.js';
@@ -175,6 +177,7 @@ function canonicalGroupSignature(lines: ProxyLine[]): string {
     proxyProtocol: Boolean(l.proxyProtocol),
     tcpShieldRealIP: Boolean(l.tcpShieldRealIP),
     modifyVirtualHost: Boolean(l.modifyVirtualHost),
+    hypixelOptimization: Boolean(l.hypixelOptimization),
     cachePingTTL: l.cachePingTTL?.trim() || '5s',
     fallback: canonicalFallback(l.fallback),
   }));
@@ -292,9 +295,10 @@ export function buildGateExtraListenersConfig(lines: ProxyLine[]): Array<Record<
       hosts: normalizeHostsForLine(line),
       backend: [formatListenAddress(line.targetHost, line.targetPort)],
       strategy: line.strategy || 'sequential',
-      proxyProtocol: Boolean(line.proxyProtocol),
-      tcpShieldRealIP: Boolean(line.tcpShieldRealIP),
-      modifyVirtualHost: Boolean(line.modifyVirtualHost),
+      proxyProtocol: line.hypixelOptimization ? false : Boolean(line.proxyProtocol),
+      tcpShieldRealIP: line.hypixelOptimization ? false : Boolean(line.tcpShieldRealIP),
+      modifyVirtualHost: Boolean(line.modifyVirtualHost || line.hypixelOptimization),
+      hypixelOptimization: Boolean(line.hypixelOptimization),
       cachePingTTL: line.cachePingTTL?.trim() || '10s',
     };
     const fb = canonicalFallback(line.fallback);
@@ -1249,6 +1253,9 @@ export class ListenerManager {
       ...(line.modifyVirtualHost !== undefined
         ? { modifyVirtualHost: Boolean(line.modifyVirtualHost) }
         : {}),
+      ...(line.hypixelOptimization !== undefined
+        ? { hypixelOptimization: Boolean(line.hypixelOptimization) }
+        : {}),
       ...(line.cachePingTTL !== undefined ? { cachePingTTL: line.cachePingTTL } : {}),
       ...(line.fallback !== undefined ? { fallback: line.fallback } : {}),
       updatedAt: line.updatedAt ?? new Date().toISOString(),
@@ -1479,7 +1486,14 @@ export class ListenerManager {
     this.lines = candidateLines;
     await this.persistToDisk(this.lines);
 
-    const reconcileResult = await this.engine.reconcile(prevLines, this.lines);
+    let reconcileResult: EngineReconcileResult;
+    try {
+      reconcileResult = await this.engine.reconcile(prevLines, this.lines);
+    } catch (err) {
+      this.lines = prevLines;
+      await this.persistToDisk(prevLines).catch(() => undefined);
+      throw err;
+    }
     const enriched = await this.enrichLines(this.lines, { probeHealth: true });
     const createdEnriched = enriched.find((l) => l.id === id);
 
@@ -1516,7 +1530,14 @@ export class ListenerManager {
     this.lines = candidateLines;
     await this.persistToDisk(this.lines);
 
-    const reconcileResult = await this.engine.reconcile(prevLines, this.lines);
+    let reconcileResult: EngineReconcileResult;
+    try {
+      reconcileResult = await this.engine.reconcile(prevLines, this.lines);
+    } catch (err) {
+      this.lines = prevLines;
+      await this.persistToDisk(prevLines).catch(() => undefined);
+      throw err;
+    }
     const enriched = await this.enrichLines(this.lines, {
       probeHealth: true,
       forceRefreshHealth: true,
@@ -1558,7 +1579,14 @@ export class ListenerManager {
     this.lines = candidateLines;
     await this.persistToDisk(this.lines);
 
-    const reconcileResult = await this.engine.reconcile(prevLines, this.lines);
+    let reconcileResult: EngineReconcileResult;
+    try {
+      reconcileResult = await this.engine.reconcile(prevLines, this.lines);
+    } catch (err) {
+      this.lines = prevLines;
+      await this.persistToDisk(prevLines).catch(() => undefined);
+      throw err;
+    }
     const enriched = await this.enrichLines(this.lines, { probeHealth: true });
     const targetEnriched = enriched.find((l) => l.id === id);
 
@@ -1590,7 +1618,14 @@ export class ListenerManager {
     this.lines = this.lines.filter((l) => l.id !== id);
     await this.persistToDisk(this.lines);
 
-    const reconcileResult = await this.engine.reconcile(prevLines, this.lines);
+    let reconcileResult: EngineReconcileResult;
+    try {
+      reconcileResult = await this.engine.reconcile(prevLines, this.lines);
+    } catch (err) {
+      this.lines = prevLines;
+      await this.persistToDisk(prevLines).catch(() => undefined);
+      throw err;
+    }
     const enriched = await this.enrichLines(this.lines, { probeHealth: true });
 
     await this.emitChangedEvent('deleted', id, reconcileResult, enriched);
@@ -1602,6 +1637,98 @@ export class ListenerManager {
       unaffectedListeners: reconcileResult.unaffectedListeners,
       restartRequired: reconcileResult.restartRequired,
       message: reconcileResult.message,
+    };
+  }
+
+  /**
+   * One-shot Quick Forward Wizard apply:
+   * 1. Validates ports, conflicts, and reserved roles.
+   * 2. Auto-starts Gate Extra if stopped and autoStartGate !== false.
+   * 3. Persists & incrementally hot-reloads via Gate Extra single-process multi-listener (with automatic rollback on failure).
+   * 4. Verifies actual listener port & Minecraft SLP connectivity through the proxy port.
+   */
+  public async quickForward(req: QuickForwardRequest): Promise<QuickForwardResponse> {
+    const trimmedHost = (req.host ?? '').trim();
+    const isDomainMode = trimmedHost !== '' && trimmedHost !== '*';
+    const listenHost = normalizeHost(req.listenHost ?? '0.0.0.0', '0.0.0.0');
+    const listenPort = req.listenPort ?? 25565;
+    const hypixel = Boolean(req.hypixelOptimization);
+    const defaultName =
+      req.name?.trim() ||
+      (isDomainMode ? trimmedHost : `${req.targetHost}:${req.targetPort}`);
+
+    const input: ProxyLineInput = {
+      name: defaultName,
+      enabled: true,
+      mode: isDomainMode ? 'multi_domain' : 'multi_port',
+      listenHost,
+      listenPort,
+      hosts: isDomainMode ? [trimmedHost] : ['*'],
+      targetHost: req.targetHost.trim(),
+      targetPort: req.targetPort,
+      strategy: 'sequential',
+      proxyProtocol: hypixel ? false : Boolean(req.proxyProtocol),
+      tcpShieldRealIP: false,
+      modifyVirtualHost: hypixel ? true : (req.modifyVirtualHost ?? false),
+      hypixelOptimization: hypixel,
+      cachePingTTL: req.cachePingTTL?.trim() || '10s',
+    };
+
+    // Validate before touching runtime state
+    const validation = await this.validateCandidate({ line: input });
+    this.assertValidOrThrow(validation);
+
+    // Auto-start Gate if stopped and requested
+    let gateAutoStarted = false;
+    const statusBefore = await this.adapter.getStatus();
+    if (
+      req.autoStartGate !== false &&
+      statusBefore.runtimeMode === 'managed' &&
+      statusBefore.runtimeState === 'stopped'
+    ) {
+      await this.adapter.start();
+      gateAutoStarted = true;
+    }
+
+    // Create + persist + incrementally reconcile (auto-rolls back on reconcile error)
+    const saved = await this.createLine(input);
+    const createdLine = saved.line ?? saved.lines[saved.lines.length - 1];
+    if (!createdLine) {
+      throw new AppError(500, ERROR_CODES.INTERNAL_ERROR, 'Failed to resolve created listener line.');
+    }
+
+    // Verify actual listening socket & Minecraft SLP connectivity through the new listener
+    const probeHost = listenHost === '0.0.0.0' || listenHost === '::' ? '127.0.0.1' : listenHost;
+    const occ = await probePortOccupancy(probeHost, listenPort);
+    const listenerActive = occ.inUse || createdLine.runtimeStatus === 'active';
+
+    let verification = null;
+    if (req.verifyConnection !== false) {
+      verification = await probeMinecraftServer({
+        address: formatListenAddress(probeHost, listenPort),
+        virtualHost: isDomainMode ? trimmedHost : undefined,
+        timeoutMs: 3000,
+      }).catch(() => null);
+    }
+
+    const displayHost = isDomainMode
+      ? trimmedHost
+      : listenHost === '0.0.0.0' || listenHost === '::'
+        ? '<server-ip>'
+        : listenHost;
+    const connectAddress = listenPort === 25565 ? displayHost : `${displayHost}:${listenPort}`;
+
+    return {
+      line: createdLine,
+      lines: saved.lines,
+      gateAutoStarted,
+      hotReloaded: saved.hotReloaded,
+      affectedListeners: saved.affectedListeners,
+      unaffectedListeners: saved.unaffectedListeners,
+      listenerActive,
+      verification,
+      connectAddress,
+      message: saved.message,
     };
   }
 }

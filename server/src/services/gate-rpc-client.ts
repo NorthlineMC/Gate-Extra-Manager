@@ -87,6 +87,8 @@ export interface GateExtraListenersResponse {
     affected?: string[];
     unaffected?: string[];
   };
+  totalIngressBytes?: number;
+  totalEgressBytes?: number;
 }
 
 export class GateRpcError extends Error {

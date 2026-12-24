@@ -223,6 +223,7 @@ export interface LiteRouteInput {
   proxyProtocol?: boolean;
   tcpShieldRealIP?: boolean;
   modifyVirtualHost?: boolean;
+  hypixelOptimization?: boolean;
   cachePingTTL?: string;
   fallback?: LiteFallbackStatus | null;
 }
@@ -837,6 +838,7 @@ export interface ProxyLineInput {
   proxyProtocol?: boolean;
   tcpShieldRealIP?: boolean;
   modifyVirtualHost?: boolean;
+  hypixelOptimization?: boolean;
   cachePingTTL?: string;
   fallback?: LiteFallbackStatus | null;
 }
@@ -886,6 +888,34 @@ export interface ListenerSaveResponse {
   message: string;
 }
 
+export interface QuickForwardRequest {
+  name?: string;
+  targetHost: string;
+  targetPort: number;
+  listenHost?: string;
+  listenPort?: number;
+  host?: string;
+  hypixelOptimization?: boolean;
+  modifyVirtualHost?: boolean;
+  proxyProtocol?: boolean;
+  cachePingTTL?: string;
+  autoStartGate?: boolean;
+  verifyConnection?: boolean;
+}
+
+export interface QuickForwardResponse {
+  line: ProxyLine;
+  lines: ProxyLine[];
+  gateAutoStarted: boolean;
+  hotReloaded: boolean;
+  affectedListeners: string[];
+  unaffectedListeners: string[];
+  listenerActive: boolean;
+  verification: PingResult | null;
+  connectAddress: string;
+  message: string;
+}
+
 // ---------------------------------------------------------------------------
 // Gate Extra Multi-Listener YAML & Runtime Inspect Contract
 // ---------------------------------------------------------------------------
@@ -901,6 +931,7 @@ export interface GateExtraListenerConfig {
   proxyProtocol?: boolean;
   tcpShieldRealIP?: boolean;
   modifyVirtualHost?: boolean;
+  hypixelOptimization?: boolean;
   cachePingTTL?: string | number;
   fallback?: LiteFallbackStatus | null;
 }
@@ -915,6 +946,7 @@ export interface GateExtraRuntimeListenerLine {
   enabled: boolean;
   hosts: string[];
   backend: string[];
+  hypixelOptimization?: boolean;
 }
 
 export interface GateExtraRuntimeListener {
@@ -943,6 +975,8 @@ export interface GateExtraListenersInspectResponse {
   primaryBind: string;
   listeners: GateExtraRuntimeListener[];
   lastReload: GateExtraLastReload;
+  totalIngressBytes?: number;
+  totalEgressBytes?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -1006,6 +1040,7 @@ export interface GateLiteRouteConfig {
   tcpShieldRealIP?: boolean;
   realIP?: boolean; // deprecated alias for tcpShieldRealIP
   modifyVirtualHost?: boolean;
+  hypixelOptimization?: boolean;
   fallback?: LiteFallbackStatus | null;
 }
 

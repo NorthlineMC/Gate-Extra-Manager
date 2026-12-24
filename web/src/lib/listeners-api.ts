@@ -4,6 +4,8 @@ import type {
   ListenerValidationResult,
   PortSummaryItem,
   ProxyLineInput,
+  QuickForwardRequest,
+  QuickForwardResponse,
 } from '@gate-manager/shared';
 import { request } from './api';
 
@@ -48,6 +50,12 @@ export const listenersApi = {
 
   validateListeners: (payload: ValidateListenersPayload) =>
     request<ListenerValidationResult>('/listeners/validate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  quickForward: (payload: QuickForwardRequest) =>
+    request<QuickForwardResponse>('/listeners/quick-forward', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

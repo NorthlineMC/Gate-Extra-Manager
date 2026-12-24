@@ -6,6 +6,7 @@ import {
   Copy,
   Cpu,
   Play,
+  Plus,
   Radio,
   RefreshCw,
   RotateCw,
@@ -31,6 +32,7 @@ import type {
   RoutingState,
 } from '@gate-manager/shared';
 import { api, ApiClientError } from '../lib/api';
+import { QuickForwardWizard } from '../components/QuickForwardWizard';
 import {
   cn,
   copyToClipboard,
@@ -85,6 +87,8 @@ export const OverviewPage: React.FC = () => {
   const [pingingKey, setPingingKey] = useState<string | null>(null);
   const [copiedConnect, setCopiedConnect] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'stop' | 'restart' | null>(null);
+  const [quickWizardOpen, setQuickWizardOpen] = useState(false);
+  const isZh = locale === 'zh-CN';
 
   const loadMetrics = useCallback(async (selectedRange: MetricsRange) => {
     setMetricsLoading(true);
@@ -451,6 +455,14 @@ export const OverviewPage: React.FC = () => {
         }
         actions={
           <>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => setQuickWizardOpen(true)}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {isZh ? '快速创建转发' : 'Quick Forward'}
+            </Button>
             <Button
               size="sm"
               variant="secondary"
@@ -1356,6 +1368,16 @@ export const OverviewPage: React.FC = () => {
         }
         confirmLabel={confirmAction === 'stop' ? t('action.stop') : t('action.restart')}
         cancelLabel={t('action.cancel')}
+      />
+
+      <QuickForwardWizard
+        open={quickWizardOpen}
+        onClose={() => setQuickWizardOpen(false)}
+        onCreated={() => {
+          void refreshStatus();
+          void loadRouting();
+          void loadPorts();
+        }}
       />
     </div>
   );

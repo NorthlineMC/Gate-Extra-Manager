@@ -2,7 +2,7 @@ import type { TranslationKey } from './zh-CN';
 
 export const enUS: Record<TranslationKey, string> = {
   // App & Brand
-  'app.name': 'Gate Manager',
+  'app.name': 'Gate Extra Manager',
   'app.subtitle': 'Gate Proxy Control Panel',
   'app.title': 'Gate Manager',
   'app.collapseSidebar': 'Collapse sidebar',

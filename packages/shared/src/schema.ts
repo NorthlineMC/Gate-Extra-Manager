@@ -409,6 +409,7 @@ export const gateLiteRouteSchema = z
     tcpShieldRealIP: z.boolean().optional(),
     realIP: z.boolean().optional(),
     modifyVirtualHost: z.boolean().optional(),
+    hypixelOptimization: z.boolean().optional(),
     fallback: gateLiteFallbackSchema.nullable().optional(),
   })
   .strict();
@@ -587,6 +588,7 @@ export const gateExtraListenerConfigSchema = z
     proxyProtocol: z.boolean().optional(),
     tcpShieldRealIP: z.boolean().optional(),
     modifyVirtualHost: z.boolean().optional(),
+    hypixelOptimization: z.boolean().optional(),
     cachePingTTL: z.union([z.string(), z.number()]).optional(),
     fallback: gateLiteFallbackSchema.nullable().optional(),
   })
@@ -896,6 +898,7 @@ const proxyLineBaseObjectSchema = z.object({
   proxyProtocol: z.boolean().optional(),
   tcpShieldRealIP: z.boolean().optional(),
   modifyVirtualHost: z.boolean().optional(),
+  hypixelOptimization: z.boolean().optional(),
   cachePingTTL: z
     .string()
     .trim()
@@ -968,3 +971,53 @@ export const validateListenersRequestSchema = z.union([
     excludeLineId: z.string().optional(),
   }),
 ]);
+
+export const quickForwardRequestSchema = z.object({
+  name: z.string().trim().max(100).optional(),
+  targetHost: z
+    .string()
+    .trim()
+    .min(1, 'Target host is required')
+    .refine(isValidHost, 'Target host must be a valid IP or hostname without port'),
+  targetPort: z
+    .number()
+    .int('Target port must be an integer')
+    .min(1, 'Target port must be between 1 and 65535')
+    .max(65535, 'Target port must be between 1 and 65535')
+    .default(25565),
+  listenHost: z
+    .string()
+    .trim()
+    .min(1)
+    .refine(isValidHost, 'Listen host must be a valid IP or hostname without port')
+    .optional()
+    .default('0.0.0.0'),
+  listenPort: z
+    .number()
+    .int('Listen port must be an integer')
+    .min(1, 'Listen port must be between 1 and 65535')
+    .max(65535, 'Listen port must be between 1 and 65535')
+    .optional()
+    .default(25565),
+  host: z
+    .string()
+    .trim()
+    .refine(
+      (val) => val === '' || isValidProxyHostPattern(val),
+      'Match domain must be empty, "*", an exact domain, or "*.domain"',
+    )
+    .optional(),
+  hypixelOptimization: z.boolean().optional().default(false),
+  modifyVirtualHost: z.boolean().optional(),
+  proxyProtocol: z.boolean().optional().default(false),
+  cachePingTTL: z
+    .string()
+    .trim()
+    .refine(
+      (val) => val === '' || parseGoDurationMs(val) !== null,
+      'cachePingTTL must be a valid Go duration',
+    )
+    .optional(),
+  autoStartGate: z.boolean().optional().default(true),
+  verifyConnection: z.boolean().optional().default(true),
+});

@@ -99,6 +99,10 @@ export class LiveRuntimeAdapter implements IGateRuntimeAdapter {
   private lastKnownProxyMode: ProxyMode | null = null;
   private lastCpuPercent: number | null = null;
   private lastMemoryMB: number | null = null;
+  private lastIngressBytesPerSec: number | null = null;
+  private lastEgressBytesPerSec: number | null = null;
+  private prevTrafficSnapshot: { ingress: number; egress: number; atMs: number } | null = null;
+  private hasExtraTrafficTelemetry = false;
   private apiConnected = false;
   private lastExternalProbeAt = 0;
   private metricTickInFlight = false;
@@ -375,6 +379,37 @@ export class LiveRuntimeAdapter implements IGateRuntimeAdapter {
         this.lastCpuPercent = procMetrics.cpuPercent;
         this.lastMemoryMB = procMetrics.memoryMB;
 
+        // Sample real byte throughput counters from Gate Extra when available
+        const extraSnap = rpcOk ? await this.getExtraListenersStatus() : null;
+        if (
+          extraSnap &&
+          typeof extraSnap.totalIngressBytes === 'number' &&
+          typeof extraSnap.totalEgressBytes === 'number'
+        ) {
+          this.hasExtraTrafficTelemetry = true;
+          const nowMs = Date.now();
+          if (this.prevTrafficSnapshot && nowMs > this.prevTrafficSnapshot.atMs) {
+            const dtSec = (nowMs - this.prevTrafficSnapshot.atMs) / 1000;
+            const dIn = Math.max(0, extraSnap.totalIngressBytes - this.prevTrafficSnapshot.ingress);
+            const dOut = Math.max(0, extraSnap.totalEgressBytes - this.prevTrafficSnapshot.egress);
+            this.lastIngressBytesPerSec = Math.round(dIn / dtSec);
+            this.lastEgressBytesPerSec = Math.round(dOut / dtSec);
+          } else {
+            this.lastIngressBytesPerSec = 0;
+            this.lastEgressBytesPerSec = 0;
+          }
+          this.prevTrafficSnapshot = {
+            ingress: extraSnap.totalIngressBytes,
+            egress: extraSnap.totalEgressBytes,
+            atMs: nowMs,
+          };
+        } else {
+          this.hasExtraTrafficTelemetry = false;
+          this.prevTrafficSnapshot = null;
+          this.lastIngressBytesPerSec = null;
+          this.lastEgressBytesPerSec = null;
+        }
+
         if (prevConnected !== this.apiConnected) {
           this.eventBus.emit('runtime', 'runtime.status', await this.getStatus());
         }
@@ -403,6 +438,10 @@ export class LiveRuntimeAdapter implements IGateRuntimeAdapter {
         this.lastKnownActiveConnections = null;
         this.lastCpuPercent = null;
         this.lastMemoryMB = null;
+        this.lastIngressBytesPerSec = null;
+        this.lastEgressBytesPerSec = null;
+        this.prevTrafficSnapshot = null;
+        this.hasExtraTrafficTelemetry = false;
       }
 
       const point: MetricPoint = {
@@ -411,8 +450,10 @@ export class LiveRuntimeAdapter implements IGateRuntimeAdapter {
         activeConnections:
           this.runtimeState === 'running' && this.apiConnected ? this.lastKnownActiveConnections : null,
         connectionsPerSec: null,
-        ingressBytesPerSec: null,
-        egressBytesPerSec: null,
+        ingressBytesPerSec:
+          this.runtimeState === 'running' && this.apiConnected ? this.lastIngressBytesPerSec : null,
+        egressBytesPerSec:
+          this.runtimeState === 'running' && this.apiConnected ? this.lastEgressBytesPerSec : null,
         cpuPercent: currentMode === 'managed' && this.runtimeState === 'running' ? this.lastCpuPercent : null,
         memoryMB: currentMode === 'managed' && this.runtimeState === 'running' ? this.lastMemoryMB : null,
       };

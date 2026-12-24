@@ -49,6 +49,7 @@ import {
   type StatusTone,
 } from '../components/ui/Primitives';
 import { MinecraftText } from '../components/MinecraftText';
+import { QuickForwardWizard } from '../components/QuickForwardWizard';
 
 interface LineDraft {
   name: string;
@@ -63,6 +64,7 @@ interface LineDraft {
   proxyProtocol: boolean;
   tcpShieldRealIP: boolean;
   modifyVirtualHost: boolean;
+  hypixelOptimization: boolean;
   cachePingTTL: string;
   fallbackEnabled: boolean;
   fallbackMotd: string;
@@ -84,6 +86,7 @@ function createDraft(line?: ProxyLine | null): LineDraft {
       proxyProtocol: false,
       tcpShieldRealIP: false,
       modifyVirtualHost: false,
+      hypixelOptimization: false,
       cachePingTTL: '10s',
       fallbackEnabled: false,
       fallbackMotd: '§c服务器暂时离线\n§7请稍后重试',
@@ -103,6 +106,7 @@ function createDraft(line?: ProxyLine | null): LineDraft {
     proxyProtocol: Boolean(line.proxyProtocol),
     tcpShieldRealIP: Boolean(line.tcpShieldRealIP),
     modifyVirtualHost: Boolean(line.modifyVirtualHost),
+    hypixelOptimization: Boolean(line.hypixelOptimization),
     cachePingTTL: line.cachePingTTL ?? '10s',
     fallbackEnabled: Boolean(line.fallback),
     fallbackMotd: line.fallback?.motd ?? '§c服务器暂时离线\n§7请稍后重试',
@@ -129,9 +133,10 @@ function draftToLineInput(draft: LineDraft, id?: string): ProxyLineInput {
     hosts: normalizedHosts,
     targetHost: draft.targetHost.trim(),
     targetPort: Number(draft.targetPort),
-    proxyProtocol: draft.proxyProtocol,
-    tcpShieldRealIP: draft.tcpShieldRealIP,
-    modifyVirtualHost: draft.modifyVirtualHost,
+    proxyProtocol: draft.hypixelOptimization ? false : draft.proxyProtocol,
+    tcpShieldRealIP: draft.hypixelOptimization ? false : draft.tcpShieldRealIP,
+    modifyVirtualHost: draft.hypixelOptimization ? true : draft.modifyVirtualHost,
+    hypixelOptimization: draft.hypixelOptimization,
     cachePingTTL: draft.cachePingTTL.trim() || '10s',
     fallback: draft.fallbackEnabled
       ? {
@@ -228,9 +233,11 @@ const KNOWN_FORM_FIELDS = new Set([
 ]);
 
 export function ListenersPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale === 'zh-CN';
   const toast = useToast();
   const { refreshStatus, subscribeListenersChanged, subscribeServerHealth } = useAppState();
+  const [quickWizardOpen, setQuickWizardOpen] = useState(false);
 
   const [state, setState] = useState<ListenersState | null>(null);
   const [ports, setPorts] = useState<PortSummaryItem[]>([]);
@@ -622,6 +629,13 @@ export function ListenersPage() {
         }
         actions={
           <>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setQuickWizardOpen(true)}
+            >
+              {isZh ? '快速创建转发' : 'Quick Forward'}
+            </Button>
             <Button
               size="sm"
               variant="secondary"
@@ -1282,17 +1296,37 @@ export function ListenersPage() {
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Switch
-                checked={draft.proxyProtocol}
+                checked={draft.hypixelOptimization}
+                onChange={(v) =>
+                  setDraft((d) => ({
+                    ...d,
+                    hypixelOptimization: v,
+                    ...(v
+                      ? {
+                          modifyVirtualHost: true,
+                          proxyProtocol: false,
+                          tcpShieldRealIP: false,
+                        }
+                      : {}),
+                  }))
+                }
+                label={isZh ? 'Hypixel 优化 (重写握手与 SRV)' : 'Hypixel Optimization (Handshake + SRV)'}
+              />
+              <Switch
+                checked={draft.hypixelOptimization ? false : draft.proxyProtocol}
+                disabled={draft.hypixelOptimization}
                 onChange={(v) => setDraft((d) => ({ ...d, proxyProtocol: v }))}
                 label={t('listeners.field.proxyProtocol')}
               />
               <Switch
-                checked={draft.tcpShieldRealIP}
+                checked={draft.hypixelOptimization ? false : draft.tcpShieldRealIP}
+                disabled={draft.hypixelOptimization}
                 onChange={(v) => setDraft((d) => ({ ...d, tcpShieldRealIP: v }))}
                 label={t('listeners.field.tcpShield')}
               />
               <Switch
-                checked={draft.modifyVirtualHost}
+                checked={draft.hypixelOptimization ? true : draft.modifyVirtualHost}
+                disabled={draft.hypixelOptimization}
                 onChange={(v) => setDraft((d) => ({ ...d, modifyVirtualHost: v }))}
                 label={t('listeners.field.modifyVirtualHost')}
               />
@@ -1368,6 +1402,15 @@ export function ListenersPage() {
         })}
         confirmLabel={t('listeners.action.delete')}
         cancelLabel={t('action.cancel')}
+      />
+
+      <QuickForwardWizard
+        open={quickWizardOpen}
+        onClose={() => setQuickWizardOpen(false)}
+        onCreated={() => {
+          void loadData(true);
+          void refreshStatus();
+        }}
       />
     </div>
   );

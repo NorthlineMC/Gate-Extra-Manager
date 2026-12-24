@@ -54,6 +54,7 @@ import {
   type StatusTone,
 } from '../components/ui/Primitives';
 import { MinecraftText } from '../components/MinecraftText';
+import { QuickForwardWizard } from '../components/QuickForwardWizard';
 
 function countWildcards(pattern: string): number {
   let c = 0;
@@ -160,9 +161,11 @@ function draftToRouteInput(draft: LiteRouteDraft): LiteRouteInput {
 }
 
 export const RoutingPage: React.FC = () => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale === 'zh-CN';
   const toast = useToast();
   const { refreshStatus, subscribeServerHealth } = useAppState();
+  const [quickWizardOpen, setQuickWizardOpen] = useState(false);
 
   const [routing, setRouting] = useState<RoutingState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -609,6 +612,14 @@ export const RoutingPage: React.FC = () => {
         }
         actions={
           <>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => setQuickWizardOpen(true)}
+              leftIcon={<Plus className="h-3.5 w-3.5" />}
+            >
+              {isZh ? '快速创建转发' : 'Quick Forward'}
+            </Button>
             <Button
               size="sm"
               variant="secondary"
@@ -1592,6 +1603,14 @@ export const RoutingPage: React.FC = () => {
         description={t('routing.deleteServerDesc')}
         confirmLabel={t('action.delete')}
         cancelLabel={t('action.cancel')}
+      />
+      <QuickForwardWizard
+        open={quickWizardOpen}
+        onClose={() => setQuickWizardOpen(false)}
+        onCreated={() => {
+          void loadRouting();
+          void refreshStatus();
+        }}
       />
     </div>
   );

@@ -1,6 +1,6 @@
 export const zhCN = {
   // App & Brand
-  'app.name': 'Gate Manager',
+  'app.name': 'Gate Extra Manager',
   'app.subtitle': 'Gate 代理管理面板',
   'app.title': 'Gate Manager',
   'app.collapseSidebar': '收起侧边栏',
