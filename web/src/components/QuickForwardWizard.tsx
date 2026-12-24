@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type {
   ListenerValidationResult,
+  NetworkDiagnosticReport,
   PingResult,
   ProxyLineInput,
   QuickForwardResponse,
@@ -20,6 +21,7 @@ import { api, ApiClientError } from '../lib/api';
 import { listenersApi } from '../lib/listeners-api';
 import { copyToClipboard } from '../lib/cn';
 import { MinecraftText } from './MinecraftText';
+import { NetworkDiagnosticsPanel } from './NetworkDiagnosticsPanel';
 import {
   Badge,
   Button,
@@ -102,6 +104,9 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [result, setResult] = useState<QuickForwardResponse | null>(null);
+  const [diagReport, setDiagReport] = useState<NetworkDiagnosticReport | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [diagClientRttMs, setDiagClientRttMs] = useState<number | null>(null);
   const [copiedAddr, setCopiedAddr] = useState(false);
 
   useEffect(() => {
@@ -277,6 +282,12 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
         verifyConnection: true,
       });
       setResult(res);
+      setDiagReport(res.diagnostics ?? null);
+      // Measure real client -> panel RTT for Segment 1
+      const t0 = performance.now();
+      fetch('/api/v1/health')
+        .then(() => setDiagClientRttMs(Math.round(performance.now() - t0)))
+        .catch(() => setDiagClientRttMs(null));
       await refreshStatus();
       toast.success(isZh ? '转发规则已生效' : 'Forwarding rule active', res.connectAddress);
       onCreated?.(res);
@@ -720,6 +731,31 @@ export const QuickForwardWizard: React.FC<QuickForwardWizardProps> = ({
               </MonoText>
             </div>
           </div>
+
+          {/* Automatic initial Network Diagnostics report with Re-run button */}
+          <NetworkDiagnosticsPanel
+            compact
+            report={diagReport}
+            loading={diagLoading}
+            clientRttMs={diagClientRttMs}
+            onRerun={async () => {
+              setDiagLoading(true);
+              try {
+                const t0 = performance.now();
+                await fetch('/api/v1/health').catch(() => undefined);
+                setDiagClientRttMs(Math.round(performance.now() - t0));
+                const next = await listenersApi.runLineDiagnostics(result.line.id, 4);
+                setDiagReport(next);
+              } catch (err) {
+                toast.error(
+                  isZh ? '诊断失败' : 'Diagnostics failed',
+                  err instanceof ApiClientError ? err.message : String(err),
+                );
+              } finally {
+                setDiagLoading(false);
+              }
+            }}
+          />
         </div>
       )}
     </Modal>

@@ -261,4 +261,47 @@ export class GateRpcClient {
 
     return json as unknown as GateExtraListenersResponse;
   }
+
+  /**
+   * Gate Extra native segmented network diagnostics endpoint (`POST /extra/v1/diagnostics`).
+   */
+  public async runExtraDiagnostics(req: {
+    target: string;
+    listen?: string;
+    virtualHost?: string;
+    hypixelOptimization?: boolean;
+    samples?: number;
+  }): Promise<import('@gate-manager/shared').NetworkDiagnosticReport> {
+    const url = `${this.baseUrl}/extra/v1/diagnostics`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(req),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const text = await response.text();
+    let json: Record<string, unknown> = {};
+    if (text) {
+      try {
+        json = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        // non-JSON response
+      }
+    }
+
+    if (!response.ok) {
+      const code = typeof json.code === 'string' ? json.code : `http_${response.status}`;
+      const message =
+        typeof json.message === 'string'
+          ? json.message
+          : text || `Gate Extra /extra/v1/diagnostics failed with HTTP ${response.status}`;
+      throw new GateRpcError(code, message, response.status);
+    }
+
+    return json as unknown as import('@gate-manager/shared').NetworkDiagnosticReport;
+  }
 }

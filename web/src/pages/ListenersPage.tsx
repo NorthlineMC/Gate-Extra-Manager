@@ -12,6 +12,7 @@ import {
   type ListenerSaveResponse,
   type ListenersState,
   type ListenerValidationResult,
+  type NetworkDiagnosticReport,
   type PortConflictIssue,
   type PortRole,
   type PortSummaryItem,
@@ -51,6 +52,7 @@ import {
 } from '../components/ui/Primitives';
 import { MinecraftText } from '../components/MinecraftText';
 import { QuickForwardWizard } from '../components/QuickForwardWizard';
+import { NetworkDiagnosticsModal } from '../components/NetworkDiagnosticsPanel';
 import { RoutingPage } from './RoutingPage';
 
 interface LineDraft {
@@ -241,6 +243,29 @@ export function ListenersPage({ initialTab = 'forwarding' }: { initialTab?: 'for
   const { refreshStatus, subscribeListenersChanged, subscribeServerHealth } = useAppState();
   const [sectionTab, setSectionTab] = useState<'forwarding' | 'advanced'>(initialTab);
   const [quickWizardOpen, setQuickWizardOpen] = useState(false);
+  const [diagLine, setDiagLine] = useState<ProxyLine | null>(null);
+  const [diagReport, setDiagReport] = useState<NetworkDiagnosticReport | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [diagError, setDiagError] = useState<string | null>(null);
+  const [diagClientRttMs, setDiagClientRttMs] = useState<number | null>(null);
+
+  const openLineDiagnostics = useCallback(async (line: ProxyLine) => {
+    setDiagLine(line);
+    setDiagReport(null);
+    setDiagError(null);
+    setDiagLoading(true);
+    try {
+      const t0 = performance.now();
+      await fetch('/api/v1/health').catch(() => undefined);
+      setDiagClientRttMs(Math.round(performance.now() - t0));
+      const report = await listenersApi.runLineDiagnostics(line.id, 4);
+      setDiagReport(report);
+    } catch (err) {
+      setDiagError(err instanceof ApiClientError ? err.message : String(err));
+    } finally {
+      setDiagLoading(false);
+    }
+  }, []);
 
   const [state, setState] = useState<ListenersState | null>(null);
   const [ports, setPorts] = useState<PortSummaryItem[]>([]);
@@ -883,7 +908,14 @@ export function ListenersPage({ initialTab = 'forwarding' }: { initialTab?: 'for
                       />
                     </Td>
                     <Td align="right" nowrap>
-                      <div className="inline-flex items-center gap-0.5">
+                      <div className="inline-flex items-center gap-1">
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          onClick={() => void openLineDiagnostics(line)}
+                        >
+                          {isZh ? '诊断' : 'Diagnose'}
+                        </Button>
                         <Button
                           size="xs"
                           variant="ghost"
@@ -1434,6 +1466,25 @@ export function ListenersPage({ initialTab = 'forwarding' }: { initialTab?: 'for
         onCreated={() => {
           void loadData(true);
           void refreshStatus();
+        }}
+      />
+
+      <NetworkDiagnosticsModal
+        open={diagLine !== null}
+        onClose={() => setDiagLine(null)}
+        title={
+          diagLine
+            ? isZh
+              ? `网络诊断 — ${diagLine.name}`
+              : `Network Diagnostics — ${diagLine.name}`
+            : undefined
+        }
+        report={diagReport}
+        loading={diagLoading}
+        error={diagError}
+        clientRttMs={diagClientRttMs}
+        onRerun={() => {
+          if (diagLine) void openLineDiagnostics(diagLine);
         }}
       />
         </>

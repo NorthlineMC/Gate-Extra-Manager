@@ -1021,3 +1021,11 @@ export const quickForwardRequestSchema = z.object({
   autoStartGate: z.boolean().optional().default(true),
   verifyConnection: z.boolean().optional().default(true),
 });
+
+export const networkDiagnosticRequestSchema = z.object({
+  target: z.string().trim().min(1, 'Target address is required'),
+  listen: z.string().trim().optional(),
+  virtualHost: z.string().trim().optional(),
+  hypixelOptimization: z.boolean().optional().default(false),
+  samples: z.number().int().min(1).max(6).optional().default(4),
+});

@@ -12,6 +12,8 @@ import {
   type ListenersState,
   type ListenerValidationResult,
   type LiteFallbackStatus,
+  type NetworkDiagnosticReport,
+  type NetworkDiagnosticRequest,
   type PortSummaryItem,
   type ProxyLine,
   type ProxyLineInput,
@@ -34,6 +36,7 @@ import {
   validateLinesWithOsProbe,
 } from './port-checker.js';
 import { probeMinecraftServer } from './slp-prober.js';
+import { runHostNetworkDiagnostics } from './network-diagnostics.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -1703,11 +1706,20 @@ export class ListenerManager {
     const listenerActive = occ.inUse || createdLine.runtimeStatus === 'active';
 
     let verification = null;
+    let diagnostics: NetworkDiagnosticReport | null = null;
     if (req.verifyConnection !== false) {
       verification = await probeMinecraftServer({
         address: formatListenAddress(probeHost, listenPort),
         virtualHost: isDomainMode ? trimmedHost : undefined,
         timeoutMs: 3000,
+      }).catch(() => null);
+
+      diagnostics = await this.runDiagnostics({
+        target: formatListenAddress(req.targetHost.trim(), req.targetPort),
+        listen: formatListenAddress(listenHost, listenPort),
+        virtualHost: isDomainMode ? trimmedHost : undefined,
+        hypixelOptimization: hypixel,
+        samples: 3,
       }).catch(() => null);
     }
 
@@ -1727,8 +1739,46 @@ export class ListenerManager {
       unaffectedListeners: saved.unaffectedListeners,
       listenerActive,
       verification,
+      diagnostics,
       connectAddress,
       message: saved.message,
     };
+  }
+
+  /**
+   * Runs real segmented network diagnostics: uses Gate Extra's native
+   * POST /extra/v1/diagnostics when running, otherwise falls back cleanly
+   * to real host-side DNS/SRV/TCP/SLP probing.
+   */
+  public async runDiagnostics(req: NetworkDiagnosticRequest): Promise<NetworkDiagnosticReport> {
+    const raw = await this.configStore.readRaw().catch(() => null);
+    const apiBind = raw?.parsed.api?.bind || '127.0.0.1:9090';
+    const status = await this.adapter.getStatus().catch(() => null);
+
+    if (status?.runtimeState === 'running' && status.gateApi.connected) {
+      try {
+        const rpc = new GateRpcClient(status.gateApi.bind || apiBind, 15000);
+        return await rpc.runExtraDiagnostics(req);
+      } catch {
+        // Fall back to host-side diagnostics (e.g. stock Gate without /extra/v1/diagnostics)
+      }
+    }
+
+    return runHostNetworkDiagnostics(req);
+  }
+
+  public async runLineDiagnostics(id: string, samples = 4): Promise<NetworkDiagnosticReport> {
+    const line = this.lines.find((l) => l.id === id);
+    if (!line) {
+      throw new AppError(404, ERROR_CODES.NOT_FOUND, `Proxy listener line "${id}" not found.`);
+    }
+    const domain = line.hosts.find((h) => h && h !== '*');
+    return this.runDiagnostics({
+      target: formatListenAddress(line.targetHost, line.targetPort),
+      listen: formatListenAddress(line.listenHost, line.listenPort),
+      virtualHost: domain,
+      hypixelOptimization: Boolean(line.hypixelOptimization),
+      samples,
+    });
   }
 }

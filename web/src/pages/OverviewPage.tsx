@@ -27,6 +27,7 @@ import {
 import type {
   MetricPoint,
   MetricsRange,
+  NetworkDiagnosticReport,
   PortRole,
   PortSummaryItem,
   ProxyLine,
@@ -35,6 +36,7 @@ import type {
 import { api, ApiClientError } from '../lib/api';
 import { listenersApi } from '../lib/listeners-api';
 import { QuickForwardWizard } from '../components/QuickForwardWizard';
+import { NetworkDiagnosticsModal } from '../components/NetworkDiagnosticsPanel';
 import {
   cn,
   copyToClipboard,
@@ -89,6 +91,29 @@ export const OverviewPage: React.FC = () => {
   const [portsLoaded, setPortsLoaded] = useState(false);
   const [listeners, setListeners] = useState<ProxyLine[]>([]);
   const [togglingLineId, setTogglingLineId] = useState<string | null>(null);
+  const [diagLine, setDiagLine] = useState<ProxyLine | null>(null);
+  const [diagReport, setDiagReport] = useState<NetworkDiagnosticReport | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [diagError, setDiagError] = useState<string | null>(null);
+  const [diagClientRttMs, setDiagClientRttMs] = useState<number | null>(null);
+
+  const openLineDiagnostics = useCallback(async (line: ProxyLine) => {
+    setDiagLine(line);
+    setDiagReport(null);
+    setDiagError(null);
+    setDiagLoading(true);
+    try {
+      const t0 = performance.now();
+      await fetch('/api/v1/health').catch(() => undefined);
+      setDiagClientRttMs(Math.round(performance.now() - t0));
+      const report = await listenersApi.runLineDiagnostics(line.id, 4);
+      setDiagReport(report);
+    } catch (err) {
+      setDiagError(err instanceof ApiClientError ? err.message : String(err));
+    } finally {
+      setDiagLoading(false);
+    }
+  }, []);
   const [pingingKey, setPingingKey] = useState<string | null>(null);
   const [copiedConnect, setCopiedConnect] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'stop' | 'restart' | null>(null);
@@ -847,31 +872,40 @@ export const OverviewPage: React.FC = () => {
                       />
                     </Td>
                     <Td align="right">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={togglingLineId === line.id}
-                        onClick={async () => {
-                          setTogglingLineId(line.id);
-                          try {
-                            if (line.enabled) {
-                              await listenersApi.disableListener(line.id);
-                            } else {
-                              await listenersApi.enableListener(line.id);
+                      <div className="inline-flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => void openLineDiagnostics(line)}
+                        >
+                          {isZh ? '网络诊断' : 'Diagnose'}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={togglingLineId === line.id}
+                          onClick={async () => {
+                            setTogglingLineId(line.id);
+                            try {
+                              if (line.enabled) {
+                                await listenersApi.disableListener(line.id);
+                              } else {
+                                await listenersApi.enableListener(line.id);
+                              }
+                              await loadListeners();
+                            } catch (err) {
+                              toast.error(
+                                t('toast.error'),
+                                err instanceof ApiClientError ? err.message : String(err),
+                              );
+                            } finally {
+                              setTogglingLineId(null);
                             }
-                            await loadListeners();
-                          } catch (err) {
-                            toast.error(
-                              t('toast.error'),
-                              err instanceof ApiClientError ? err.message : String(err),
-                            );
-                          } finally {
-                            setTogglingLineId(null);
-                          }
-                        }}
-                      >
-                        {line.enabled ? (isZh ? '停用' : 'Disable') : isZh ? '启用' : 'Enable'}
-                      </Button>
+                          }}
+                        >
+                          {line.enabled ? (isZh ? '停用' : 'Disable') : isZh ? '启用' : 'Enable'}
+                        </Button>
+                      </div>
                     </Td>
                   </tr>
                 );
@@ -1513,6 +1547,25 @@ export const OverviewPage: React.FC = () => {
           void loadRouting();
           void loadPorts();
           void loadListeners();
+        }}
+      />
+
+      <NetworkDiagnosticsModal
+        open={diagLine !== null}
+        onClose={() => setDiagLine(null)}
+        title={
+          diagLine
+            ? isZh
+              ? `网络诊断 — ${diagLine.name}`
+              : `Network Diagnostics — ${diagLine.name}`
+            : undefined
+        }
+        report={diagReport}
+        loading={diagLoading}
+        error={diagError}
+        clientRttMs={diagClientRttMs}
+        onRerun={() => {
+          if (diagLine) void openLineDiagnostics(diagLine);
         }}
       />
     </div>

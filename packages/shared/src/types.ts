@@ -903,6 +903,83 @@ export interface QuickForwardRequest {
   verifyConnection?: boolean;
 }
 
+export interface NetworkDiagnosticRequest {
+  target: string;
+  listen?: string;
+  virtualHost?: string;
+  hypixelOptimization?: boolean;
+  samples?: number;
+}
+
+export interface DNSDiagnostic {
+  host: string;
+  resolvedIps: string[];
+  lookupMs: number | null;
+  srvRecord?: string;
+  srvMs?: number | null;
+  error?: string;
+}
+
+export interface ProxySegmentDiagnostic {
+  listenAddr: string;
+  active: boolean;
+  activeConnections: number;
+  rttMs: number | null;
+  status: 'healthy' | 'degraded' | 'unreachable' | 'stopped';
+  detail?: string;
+}
+
+export interface TargetSegmentDiagnostic {
+  targetAddr: string;
+  dialedAddr: string;
+  samples: number;
+  succeeded: number;
+  failed: number;
+  lossPercent: number;
+  tcpMinMs: number | null;
+  tcpAvgMs: number | null;
+  tcpMaxMs: number | null;
+  jitterMs: number | null;
+  slpAvgMs: number | null;
+  serverVersion?: string;
+  serverBrand?: string;
+  protocol?: number | null;
+  onlinePlayers?: number | null;
+  maxPlayers?: number | null;
+  motd?: string;
+  status: 'healthy' | 'degraded' | 'congested' | 'unreachable';
+  error?: string;
+}
+
+export interface TCPKernelInfo {
+  supported: boolean;
+  kernelRttMs?: number | null;
+  kernelRttVarMs?: number | null;
+  retransmits?: number | null;
+  totalRetrans?: number | null;
+  retransmitRatePct?: number | null;
+  sndCwnd?: number | null;
+  sndMss?: number | null;
+  sendQueueBytes?: number | null;
+}
+
+export interface NetworkDiagnosticReport {
+  source: 'gate_extra' | 'manager_host';
+  os: string;
+  checkedAt: string;
+  durationMs: number;
+  dns: DNSDiagnostic;
+  proxySegment: ProxySegmentDiagnostic;
+  targetSegment: TargetSegmentDiagnostic;
+  tcpInfo: TCPKernelInfo;
+  traffic: {
+    totalIngressBytes: number;
+    totalEgressBytes: number;
+  };
+  verdict: 'healthy' | 'degraded' | 'congested' | 'unreachable';
+  recommendations: string[];
+}
+
 export interface QuickForwardResponse {
   line: ProxyLine;
   lines: ProxyLine[];
@@ -912,6 +989,7 @@ export interface QuickForwardResponse {
   unaffectedListeners: string[];
   listenerActive: boolean;
   verification: PingResult | null;
+  diagnostics?: NetworkDiagnosticReport | null;
   connectAddress: string;
   message: string;
 }

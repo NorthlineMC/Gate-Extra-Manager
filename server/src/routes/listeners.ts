@@ -1,4 +1,5 @@
 import {
+  networkDiagnosticRequestSchema,
   proxyLineInputSchema,
   quickForwardRequestSchema,
   validateListenersRequestSchema,
@@ -125,6 +126,24 @@ export async function registerListenersRoutes(
     const result = await listenerManager.quickForward(parsed);
     return reply.status(201).send(ok(result));
   });
+
+  app.post('/api/v1/listeners/diagnostics', async (request) => {
+    const parsed = parseOrThrow(networkDiagnosticRequestSchema, request.body ?? {});
+    const report = await listenerManager.runDiagnostics(parsed);
+    return ok(report);
+  });
+
+  app.post<{ Params: { id: string }; Body?: { samples?: number } }>(
+    '/api/v1/listeners/:id/diagnostics',
+    async (request) => {
+      const samples =
+        typeof request.body?.samples === 'number' && Number.isInteger(request.body.samples)
+          ? Math.min(6, Math.max(1, request.body.samples))
+          : 4;
+      const report = await listenerManager.runLineDiagnostics(request.params.id, samples);
+      return ok(report);
+    },
+  );
 
   app.get('/api/v1/ports', async () => {
     const ports = await listenerManager.getPortInventory();

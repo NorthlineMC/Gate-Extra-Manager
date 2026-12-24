@@ -2,6 +2,8 @@ import type {
   ListenerSaveResponse,
   ListenersState,
   ListenerValidationResult,
+  NetworkDiagnosticReport,
+  NetworkDiagnosticRequest,
   PortSummaryItem,
   ProxyLineInput,
   QuickForwardRequest,
@@ -58,6 +60,18 @@ export const listenersApi = {
     request<QuickForwardResponse>('/listeners/quick-forward', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  runDiagnostics: (payload: NetworkDiagnosticRequest) =>
+    request<NetworkDiagnosticReport>('/listeners/diagnostics', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  runLineDiagnostics: (id: string, samples = 4) =>
+    request<NetworkDiagnosticReport>(`/listeners/${encodeURIComponent(id)}/diagnostics`, {
+      method: 'POST',
+      body: JSON.stringify({ samples }),
     }),
 
   getPorts: async (): Promise<PortSummaryItem[]> => {
