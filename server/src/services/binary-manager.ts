@@ -810,7 +810,10 @@ async function buildGoRepoBinary(options: {
   const log = options.onLog ?? (() => undefined);
   const buildEnv = await detectBuildEnvironment(options.dataDir);
 
-  if (!buildEnv.goFound && process.env.GATE_MANAGER_DISABLE_TEMP_TOOLCHAIN === '1') {
+  if (
+    process.env.GATE_MANAGER_DISABLE_SOURCE_BUILD === '1' ||
+    (!buildEnv.goFound && process.env.GATE_MANAGER_DISABLE_TEMP_TOOLCHAIN === '1')
+  ) {
     throw new AppError(
       404,
       ERROR_CODES.BINARY_NOT_FOUND,
@@ -1004,7 +1007,11 @@ export async function installGateExtraBinary(options: {
   }
 
   // Step 1: Try prebuilt release asset from NorthlineMC/Gate-Extra if available
-  if (!options.forceRebuild && !options.buildFromSource) {
+  if (
+    !options.forceRebuild &&
+    !options.buildFromSource &&
+    process.env.GATE_MANAGER_DISABLE_SOURCE_BUILD !== '1'
+  ) {
     try {
       const releaseRes = await fetch(
         'https://api.github.com/repos/NorthlineMC/Gate-Extra/releases/latest',

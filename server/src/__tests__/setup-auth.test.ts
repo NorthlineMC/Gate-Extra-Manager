@@ -423,10 +423,12 @@ healthService:
       logger: false,
     });
 
-    // Missing gate-extra binary (with temp toolchain auto-download disabled in unit test)
-    // returns 404 BINARY_NOT_FOUND and leaves setup uninitialized
+    // Missing gate-extra binary (with remote download & source build disabled in unit test)
+    // returns 404 BINARY_NOT_FOUND and leaves setup uninitialized even when Go is installed in PATH
     const prevDisableTemp = process.env.GATE_MANAGER_DISABLE_TEMP_TOOLCHAIN;
+    const prevDisableSourceBuild = process.env.GATE_MANAGER_DISABLE_SOURCE_BUILD;
     process.env.GATE_MANAGER_DISABLE_TEMP_TOOLCHAIN = '1';
+    process.env.GATE_MANAGER_DISABLE_SOURCE_BUILD = '1';
     try {
       const missingExtra = await ctx.app.inject({
         method: 'POST',
@@ -445,6 +447,11 @@ healthService:
         delete process.env.GATE_MANAGER_DISABLE_TEMP_TOOLCHAIN;
       } else {
         process.env.GATE_MANAGER_DISABLE_TEMP_TOOLCHAIN = prevDisableTemp;
+      }
+      if (prevDisableSourceBuild === undefined) {
+        delete process.env.GATE_MANAGER_DISABLE_SOURCE_BUILD;
+      } else {
+        process.env.GATE_MANAGER_DISABLE_SOURCE_BUILD = prevDisableSourceBuild;
       }
     }
 
