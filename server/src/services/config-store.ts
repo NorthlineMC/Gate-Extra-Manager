@@ -30,6 +30,7 @@ import {
   type ValidationResult,
 } from '@gate-manager/shared';
 import { parseDocument, type Document, type ParsedNode } from 'yaml';
+import { atomicWriteFile as writeFileAtomic } from '../utils/atomic-file.js';
 import { AppError } from '../utils/errors.js';
 
 export interface StoredManagerSettings {
@@ -506,18 +507,8 @@ export class ConfigStore {
     );
   }
 
-  private async atomicWriteFile(filePath: string, content: string): Promise<void> {
-    const dir = path.dirname(filePath);
-    await fs.mkdir(dir, { recursive: true });
-    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(tmpPath, content, 'utf8');
-    try {
-      await fs.rename(tmpPath, filePath);
-    } catch {
-      // Fallback on Windows filesystems where rename over open handle may fail
-      await fs.writeFile(filePath, content, 'utf8');
-      await fs.unlink(tmpPath).catch(() => undefined);
-    }
+  private async atomicWriteFile(filePath: string, content: string, mode?: number): Promise<void> {
+    await writeFileAtomic(filePath, content, mode !== undefined ? { mode } : undefined);
   }
 
   public async readRaw(): Promise<RawConfigData> {

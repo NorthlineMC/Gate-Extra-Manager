@@ -11,6 +11,7 @@ WorkingDirectory=/opt/gate-extra-manager
 Environment=NODE_ENV=production
 Environment=HOST=127.0.0.1
 Environment=PORT=3001
+Environment=DATA_DIR=/opt/gate-extra-manager/data
 Environment=GATE_MANAGER_DATA_DIR=/opt/gate-extra-manager/data
 # Optional: set a one-time token to protect first-run initialization
 # Environment=GATE_MANAGER_SETUP_TOKEN=change-me
@@ -18,7 +19,8 @@ ExecStart=/usr/bin/node /opt/gate-extra-manager/server/dist/index.js
 Restart=on-failure
 RestartSec=5s
 KillSignal=SIGTERM
-TimeoutStopSec=15s
+KillMode=mixed
+TimeoutStopSec=30
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full

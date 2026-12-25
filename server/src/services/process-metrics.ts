@@ -73,32 +73,70 @@ async function sampleWindows(pid: number): Promise<ProcessMetricsSample> {
   return { cpuPercent, memoryMB };
 }
 
+/**
+ * Parses `/proc/<pid>/stat` safely even when `comm` contains spaces or parentheses.
+ * Returns total CPU seconds `(utime + stime) / USER_HZ` and RSS pages (field 24), or nulls if invalid.
+ */
+export function parseLinuxProcStat(statRaw: string): {
+  cpuSec: number | null;
+  rssPages: number | null;
+} {
+  const closeParenIdx = statRaw.lastIndexOf(')');
+  if (closeParenIdx === -1) {
+    return { cpuSec: null, rssPages: null };
+  }
+  // Fields after ')': index 0 is state (field 3), utime is field 14 (idx 11),
+  // stime is field 15 (idx 12), rss (pages) is field 24 (idx 21).
+  const rest = statRaw.slice(closeParenIdx + 1).trim().split(/\s+/);
+  const utime = Number(rest[11]);
+  const stime = Number(rest[12]);
+  const rssPagesRaw = Number(rest[21]);
+
+  const cpuSec =
+    Number.isFinite(utime) && Number.isFinite(stime) && utime >= 0 && stime >= 0
+      ? (utime + stime) / 100 // standard USER_HZ = 100 on Linux
+      : null;
+
+  const rssPages =
+    Number.isFinite(rssPagesRaw) && rssPagesRaw > 0 ? rssPagesRaw : null;
+
+  return { cpuSec, rssPages };
+}
+
+/**
+ * Parses `VmRSS` in MB from `/proc/<pid>/status`, or null if absent/unreadable.
+ */
+export function parseLinuxProcStatusRssMB(statusRaw: string): number | null {
+  const rssMatch = /^VmRSS:\s+(\d+)\s+kB/m.exec(statusRaw);
+  if (!rssMatch) return null;
+  const rssKb = Number(rssMatch[1]);
+  if (!Number.isFinite(rssKb) || rssKb <= 0) return null;
+  return Math.round((rssKb / 1024) * 10) / 10;
+}
+
 async function sampleLinux(pid: number): Promise<ProcessMetricsSample> {
+  // Read independently so restricted container /proc files never fail both metrics
   const [statRaw, statusRaw] = await Promise.all([
-    fs.readFile(`/proc/${pid}/stat`, 'utf8'),
-    fs.readFile(`/proc/${pid}/status`, 'utf8'),
+    fs.readFile(`/proc/${pid}/stat`, 'utf8').catch(() => null),
+    fs.readFile(`/proc/${pid}/status`, 'utf8').catch(() => null),
   ]);
 
-  let memoryMB: number | null = null;
-  const rssMatch = /^VmRSS:\s+(\d+)\s+kB/m.exec(statusRaw);
-  if (rssMatch) {
-    const rssKb = Number(rssMatch[1]);
-    if (Number.isFinite(rssKb) && rssKb > 0) {
-      memoryMB = Math.round((rssKb / 1024) * 10) / 10;
-    }
+  if (statRaw === null && statusRaw === null) {
+    prevCpuByPid.delete(pid);
+    return { cpuPercent: null, memoryMB: null };
   }
 
+  let memoryMB: number | null = statusRaw ? parseLinuxProcStatusRssMB(statusRaw) : null;
   let cpuPercent: number | null = null;
-  const closeParenIdx = statRaw.lastIndexOf(')');
-  if (closeParenIdx !== -1) {
-    // Fields after ') ': index 0 is state (field 3), utime is field 14 (idx 11), stime is field 15 (idx 12)
-    const rest = statRaw.slice(closeParenIdx + 2).trim().split(/\s+/);
-    const utime = Number(rest[11]);
-    const stime = Number(rest[12]);
-    if (Number.isFinite(utime) && Number.isFinite(stime)) {
-      const clkTck = 100; // standard USER_HZ on Linux
-      const cpuSec = (utime + stime) / clkTck;
-      cpuPercent = computeCpuPercent(pid, cpuSec, Date.now());
+
+  if (statRaw) {
+    const parsed = parseLinuxProcStat(statRaw);
+    if (parsed.cpuSec !== null) {
+      cpuPercent = computeCpuPercent(pid, parsed.cpuSec, Date.now());
+    }
+    // Fallback to stat RSS pages (4 KiB standard page size) if /proc/<pid>/status is restricted
+    if (memoryMB === null && parsed.rssPages !== null) {
+      memoryMB = Math.round(((parsed.rssPages * 4096) / (1024 * 1024)) * 10) / 10;
     }
   }
 

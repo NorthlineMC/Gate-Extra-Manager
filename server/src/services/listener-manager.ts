@@ -21,6 +21,7 @@ import {
   type QuickForwardResponse,
 } from '@gate-manager/shared';
 import type { IGateRuntimeAdapter } from '../adapters/types.js';
+import { atomicWriteFile } from '../utils/atomic-file.js';
 import { AppError } from '../utils/errors.js';
 import { detectGateBinary } from './binary-manager.js';
 import type { ConfigStore } from './config-store.js';
@@ -528,10 +529,26 @@ export class MultiInstanceListenerEngine implements IListenerEngine {
         proc.once('exit', onExit);
       });
 
-    try {
-      proc.kill('SIGTERM');
-    } catch {
-      // ignore if already exited
+    const signalPosixGroup = (sig: NodeJS.Signals) => {
+      try {
+        process.kill(-pid, sig);
+      } catch {
+        try {
+          proc.kill(sig);
+        } catch {
+          // ignore if already exited
+        }
+      }
+    };
+
+    if (process.platform !== 'win32') {
+      signalPosixGroup('SIGTERM');
+    } else {
+      try {
+        proc.kill('SIGTERM');
+      } catch {
+        // ignore if already exited
+      }
     }
 
     const exited = await waitForExit(gracefulTimeoutMs);
@@ -547,11 +564,7 @@ export class MultiInstanceListenerEngine implements IListenerEngine {
           }
         });
       } else {
-        try {
-          proc.kill('SIGKILL');
-        } catch {
-          // ignore
-        }
+        signalPosixGroup('SIGKILL');
       }
       await waitForExit(1500);
     }
@@ -595,6 +608,7 @@ export class MultiInstanceListenerEngine implements IListenerEngine {
       cwd: instanceDir,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      detached: process.platform !== 'win32',
     });
     inst.child = child;
     inst.pid = child.pid ?? null;
@@ -1273,16 +1287,8 @@ export class ListenerManager {
       version: 1,
       lines: lines.map((l) => this.stripRuntimeFields(l)),
     };
-    await fsp.mkdir(path.dirname(this.listenersFilePath), { recursive: true });
-    const tmpPath = `${this.listenersFilePath}.${process.pid}.${Date.now()}.tmp`;
     const content = JSON.stringify(payload, null, 2) + '\n';
-    await fsp.writeFile(tmpPath, content, 'utf8');
-    try {
-      await fsp.rename(tmpPath, this.listenersFilePath);
-    } catch {
-      await fsp.writeFile(this.listenersFilePath, content, 'utf8');
-      await fsp.unlink(tmpPath).catch(() => undefined);
-    }
+    await atomicWriteFile(this.listenersFilePath, content);
   }
 
   private stripRuntimeFields(line: ProxyLine | StoredProxyLine): StoredProxyLine {

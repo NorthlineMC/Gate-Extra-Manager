@@ -336,8 +336,8 @@ export async function installGateBinary(options: {
   }
 
   await fs.mkdir(options.binDir, { recursive: true });
-  const targetPath = path.join(options.binDir, gateExecutableName());
-  const tmpPath = `${targetPath}.download.${Date.now()}`;
+  const targetPath = path.join(options.binDir, osName === 'windows' ? 'gate.exe' : 'gate');
+  const tmpPath = `${targetPath}.download.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
   await fs.writeFile(tmpPath, binBytes);
   if (process.platform !== 'win32') {
     await fs.chmod(tmpPath, 0o755);
@@ -346,6 +346,9 @@ export async function installGateBinary(options: {
     await fs.rename(tmpPath, targetPath);
   } catch {
     await fs.copyFile(tmpPath, targetPath);
+    if (process.platform !== 'win32') {
+      await fs.chmod(targetPath, 0o755);
+    }
     await fs.unlink(tmpPath).catch(() => undefined);
   }
 
@@ -379,8 +382,9 @@ export async function detectBuildEnvironment(dataDir: string): Promise<BuildEnvi
   const goExe = process.platform === 'win32' ? 'go.exe' : 'go';
   const goPath = await findExecutable('go', [
     path.join(dataDir, 'tools', 'go', 'bin', goExe),
-    process.platform === 'win32' ? 'C:\\Program Files\\Go\\bin\\go.exe' : '/usr/local/go/bin/go',
-    '/opt/go/bin/go',
+    ...(process.platform === 'win32'
+      ? ['C:\\Program Files\\Go\\bin\\go.exe']
+      : ['/usr/local/go/bin/go', '/usr/bin/go', '/usr/local/bin/go', '/opt/go/bin/go']),
   ]);
   let goVersion: string | null = null;
   if (goPath) {
@@ -731,6 +735,25 @@ async function acquireRepoSourceToTemp(options: {
   return { shortSha: branch };
 }
 
+async function makeWritableRecursive(dirPath: string): Promise<void> {
+  if (process.platform === 'win32') return;
+  try {
+    await fs.chmod(dirPath, 0o700).catch(() => undefined);
+    const entries = await fs.readdir(dirPath, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = path.join(dirPath, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        await makeWritableRecursive(fullPath);
+      } else {
+        await fs.chmod(fullPath, 0o600).catch(() => undefined);
+      }
+    }
+  } catch {
+    // Best-effort permission relaxation before rm
+  }
+}
+
 /**
  * Recursively cleans up a temporary build directory (including read-only Go module cache files)
  * and removes `data/temp` itself if empty.
@@ -744,16 +767,22 @@ async function cleanupTempBuildDir(
 ): Promise<void> {
   log(`Cleaning up temporary build environment (${tempDir})...`);
   if (goPath && goEnv) {
-    // `go clean -modcache` clears read-only 0444 permissions on module cache cleanly on all platforms
+    // `go clean -modcache` clears read-only 0444/0555 permissions on module cache cleanly on all platforms
     await execFileAsync(goPath, ['clean', '-modcache'], {
       env: goEnv,
       timeout: 30000,
       windowsHide: true,
     }).catch(() => undefined);
   }
-  await fs.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(
-    () => undefined,
-  );
+  try {
+    await fs.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch {
+    // On Linux non-root, read-only 0555 Go module cache dirs cannot be unlinked until chmod 0700
+    await makeWritableRecursive(tempDir);
+    await fs.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(
+      () => undefined,
+    );
+  }
   // Remove `data/temp` parent directory if now empty
   try {
     const remaining = await fs.readdir(tempRoot);
@@ -908,6 +937,9 @@ async function buildGoRepoBinary(options: {
       await fs.rename(tmpPath, targetPath);
     } catch {
       await fs.copyFile(tmpPath, targetPath);
+      if (process.platform !== 'win32') {
+        await fs.chmod(targetPath, 0o755);
+      }
       await fs.unlink(tmpPath).catch(() => undefined);
     }
 
@@ -1000,8 +1032,11 @@ export async function installGateExtraBinary(options: {
           if (binRes.ok) {
             const binBytes = Buffer.from(await binRes.arrayBuffer());
             await fs.mkdir(options.binDir, { recursive: true });
-            const targetPath = path.join(options.binDir, gateExtraExecutableName());
-            const tmpPath = `${targetPath}.download.${Date.now()}`;
+            const targetPath = path.join(
+              options.binDir,
+              osName === 'windows' ? 'gate-extra.exe' : 'gate-extra',
+            );
+            const tmpPath = `${targetPath}.download.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
             await fs.writeFile(tmpPath, binBytes);
             if (process.platform !== 'win32') {
               await fs.chmod(tmpPath, 0o755);
@@ -1010,6 +1045,9 @@ export async function installGateExtraBinary(options: {
               await fs.rename(tmpPath, targetPath);
             } catch {
               await fs.copyFile(tmpPath, targetPath);
+              if (process.platform !== 'win32') {
+                await fs.chmod(targetPath, 0o755);
+              }
               await fs.unlink(tmpPath).catch(() => undefined);
             }
             const probe = await probeBinaryVersion(targetPath);

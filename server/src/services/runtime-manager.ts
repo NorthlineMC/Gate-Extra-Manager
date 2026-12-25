@@ -22,6 +22,7 @@ export class RuntimeManager {
   public readonly eventBus: EventBus;
   public readonly listenerManager: ListenerManager;
   private readonly adapter: IGateRuntimeAdapter;
+  private shutdownPromise: Promise<void> | null = null;
 
   constructor(
     configStore: ConfigStore,
@@ -92,7 +93,18 @@ export class RuntimeManager {
   }
 
   public async shutdown(): Promise<void> {
-    await this.listenerManager.dispose();
-    await this.adapter.dispose();
+    if (this.shutdownPromise) {
+      return this.shutdownPromise;
+    }
+    this.shutdownPromise = (async () => {
+      await this.listenerManager.dispose();
+      await this.adapter.dispose();
+      await this.logBuffer.flush();
+    })();
+    try {
+      await this.shutdownPromise;
+    } finally {
+      this.shutdownPromise = null;
+    }
   }
 }

@@ -6,6 +6,7 @@ import type {
   AuditLogEntry,
   AuditLogQueryResponse,
 } from '@gate-manager/shared';
+import { atomicWriteFile } from '../utils/atomic-file.js';
 
 export interface AuditRecordInput {
   actor: string;
@@ -131,16 +132,7 @@ export class AuditStore {
   }
 
   private async rewriteFile(entries: AuditLogEntry[]): Promise<void> {
-    const dir = path.dirname(this.filePath);
-    await fs.mkdir(dir, { recursive: true });
-    const tmpPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
     const body = entries.map((e) => JSON.stringify(e)).join('\n') + (entries.length ? '\n' : '');
-    await fs.writeFile(tmpPath, body, 'utf8');
-    try {
-      await fs.rename(tmpPath, this.filePath);
-    } catch {
-      await fs.writeFile(this.filePath, body, 'utf8');
-      await fs.unlink(tmpPath).catch(() => undefined);
-    }
+    await atomicWriteFile(this.filePath, body);
   }
 }

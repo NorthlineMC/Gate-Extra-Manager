@@ -36,12 +36,18 @@ export function isLegacyGateApiBind(bind: string | undefined): boolean {
   );
 }
 
+export interface EnvPortProbeResult {
+  inUse: boolean;
+  permissionDenied: boolean;
+}
+
 /**
- * Probes whether a TCP port is currently bound on the local machine.
- * Returns `true` if the port is in use, `false` if available (or non-local).
+ * Probes whether a TCP port is currently bound or inaccessible (EACCES) on the local machine.
  */
-export async function probePortInUse(host: string, port: number): Promise<boolean> {
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+export async function probePortStatus(host: string, port: number): Promise<EnvPortProbeResult> {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return { inUse: false, permissionDenied: false };
+  }
 
   const cleanHost = host.trim().replace(/^\[|\]$/g, '');
   const listenHost =
@@ -51,11 +57,11 @@ export async function probePortInUse(host: string, port: number): Promise<boolea
         ? '127.0.0.1'
         : cleanHost;
 
-  return new Promise<boolean>((resolve) => {
+  return new Promise<EnvPortProbeResult>((resolve) => {
     const server = net.createServer();
     let settled = false;
 
-    const finish = (inUse: boolean) => {
+    const finish = (result: EnvPortProbeResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -65,29 +71,41 @@ export async function probePortInUse(host: string, port: number): Promise<boolea
       } catch {
         // ignore
       }
-      resolve(inUse);
+      resolve(result);
     };
 
-    const timer = setTimeout(() => finish(false), 1500);
+    const timer = setTimeout(() => finish({ inUse: false, permissionDenied: false }), 1500);
 
     server.once('error', (err: NodeJS.ErrnoException) => {
-      if (err.code === 'EADDRINUSE' || err.code === 'EACCES') {
-        finish(true);
+      if (err.code === 'EACCES') {
+        finish({ inUse: false, permissionDenied: true });
+      } else if (err.code === 'EADDRINUSE') {
+        finish({ inUse: true, permissionDenied: false });
       } else {
-        finish(false);
+        finish({ inUse: false, permissionDenied: false });
       }
     });
 
     server.once('listening', () => {
-      server.close(() => finish(false));
+      server.close(() => finish({ inUse: false, permissionDenied: false }));
     });
 
     try {
       server.listen({ port, host: listenHost, exclusive: true });
-    } catch {
-      finish(false);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      finish({ inUse: code === 'EADDRINUSE', permissionDenied: code === 'EACCES' });
     }
   });
+}
+
+/**
+ * Probes whether a TCP port is currently bound on the local machine.
+ * Returns `true` if the port is in use or permission-denied, `false` if available (or non-local).
+ */
+export async function probePortInUse(host: string, port: number): Promise<boolean> {
+  const res = await probePortStatus(host, port);
+  return res.inUse || res.permissionDenied;
 }
 
 async function checkDataDirWritable(dataDir: string): Promise<{ ok: boolean; detail: string }> {
@@ -113,13 +131,20 @@ async function checkGoToolchain(
   const localGo = path.join(dataDir, 'tools', 'go', 'bin', goExe);
   const candidates: string[] = ['go'];
 
-  try {
-    const stat = await fs.stat(localGo);
-    if (stat.isFile()) {
-      candidates.push(localGo);
+  const extraPaths =
+    process.platform === 'win32'
+      ? [localGo, 'C:\\Program Files\\Go\\bin\\go.exe']
+      : [localGo, '/usr/local/go/bin/go', '/usr/bin/go', '/usr/local/bin/go', '/opt/go/bin/go'];
+
+  for (const p of extraPaths) {
+    try {
+      const stat = await fs.stat(p);
+      if (stat.isFile()) {
+        candidates.push(p);
+      }
+    } catch {
+      // candidate not present
     }
-  } catch {
-    // local go not present
   }
 
   for (const candidate of candidates) {
@@ -245,11 +270,13 @@ export async function collectEnvironmentReport(
   const parsedMc = parseHostPort(mcBind) ?? { host: '0.0.0.0', port: 25565 };
   const targetEntries = extractTargetServerBinds(parsed);
 
-  const [webInUseProbe, gateApiInUse, healthInUse, mcInUse, targetProbes] = await Promise.all([
-    options.isWebPanelListening ? Promise.resolve(true) : probePortInUse(parsedWeb.host, parsedWeb.port),
-    probePortInUse(parsedGateApi.host, parsedGateApi.port),
-    probePortInUse(parsedHealth.host, parsedHealth.port),
-    probePortInUse(parsedMc.host, parsedMc.port),
+  const [webProbe, gateApiProbe, healthProbe, mcProbe, targetProbes] = await Promise.all([
+    options.isWebPanelListening
+      ? Promise.resolve({ inUse: true, permissionDenied: false })
+      : probePortStatus(parsedWeb.host, parsedWeb.port),
+    probePortStatus(parsedGateApi.host, parsedGateApi.port),
+    probePortStatus(parsedHealth.host, parsedHealth.port),
+    probePortStatus(parsedMc.host, parsedMc.port),
     Promise.all(
       targetEntries.map(async (entry) => {
         const parsedTarget = parseHostPort(entry.bind);
@@ -270,6 +297,11 @@ export async function collectEnvironmentReport(
       }),
     ),
   ]);
+
+  const webInUseProbe = webProbe.inUse || webProbe.permissionDenied;
+  const gateApiInUse = gateApiProbe.inUse || gateApiProbe.permissionDenied;
+  const healthInUse = healthProbe.inUse || healthProbe.permissionDenied;
+  const mcInUse = mcProbe.inUse || mcProbe.permissionDenied;
 
   const nodeMajor = Number(process.versions.node.split('.')[0] ?? 0);
   const nodeOk = Number.isFinite(nodeMajor) && nodeMajor >= 20;
@@ -334,38 +366,58 @@ export async function collectEnvironmentReport(
     {
       id: 'port_web_panel',
       label: `Web Panel Port (${parsedWeb.port})`,
-      ok: true,
+      ok: !webProbe.permissionDenied,
       detail: options.isWebPanelListening
         ? `${parsedWeb.host}:${parsedWeb.port} (active - Gate Manager)`
-        : webInUseProbe
-          ? `${parsedWeb.host}:${parsedWeb.port} (in use)`
-          : `${parsedWeb.host}:${parsedWeb.port} (available)`,
-      severity: !options.isWebPanelListening && webInUseProbe ? 'warn' : 'info',
+        : webProbe.permissionDenied
+          ? `${parsedWeb.host}:${parsedWeb.port} (permission denied: EACCES; ports < 1024 require root or CAP_NET_BIND_SERVICE)`
+          : webProbe.inUse
+            ? `${parsedWeb.host}:${parsedWeb.port} (in use)`
+            : `${parsedWeb.host}:${parsedWeb.port} (available)`,
+      severity: webProbe.permissionDenied
+        ? 'error'
+        : !options.isWebPanelListening && webProbe.inUse
+          ? 'warn'
+          : 'info',
     },
     {
       id: 'port_gate_api',
       label: `Gate Admin API (${gateApiBind})`,
       ok: !gateApiInUse && isLoopbackHost(parsedGateApi.host),
-      detail: gateApiInUse
-        ? `${gateApiBind} is currently in use`
-        : !isLoopbackHost(parsedGateApi.host)
-          ? `${gateApiBind} is available, but exposed on non-loopback interface`
-          : `${gateApiBind} (available, loopback-only)`,
-      severity: gateApiInUse || !isLoopbackHost(parsedGateApi.host) ? 'warn' : 'info',
+      detail: gateApiProbe.permissionDenied
+        ? `${gateApiBind} permission denied (EACCES; requires root or CAP_NET_BIND_SERVICE for port < 1024)`
+        : gateApiProbe.inUse
+          ? `${gateApiBind} is currently in use`
+          : !isLoopbackHost(parsedGateApi.host)
+            ? `${gateApiBind} is available, but exposed on non-loopback interface`
+            : `${gateApiBind} (available, loopback-only)`,
+      severity: gateApiProbe.permissionDenied
+        ? 'error'
+        : gateApiProbe.inUse || !isLoopbackHost(parsedGateApi.host)
+          ? 'warn'
+          : 'info',
     },
     {
       id: 'port_health_service',
       label: `Health Service (${healthBind})`,
       ok: !healthInUse,
-      detail: healthInUse ? `${healthBind} is currently in use` : `${healthBind} (available)`,
-      severity: healthInUse ? 'warn' : 'info',
+      detail: healthProbe.permissionDenied
+        ? `${healthBind} permission denied (EACCES; requires root or CAP_NET_BIND_SERVICE for port < 1024)`
+        : healthProbe.inUse
+          ? `${healthBind} is currently in use`
+          : `${healthBind} (available)`,
+      severity: healthProbe.permissionDenied ? 'error' : healthProbe.inUse ? 'warn' : 'info',
     },
     {
       id: 'port_mc_proxy',
       label: `Minecraft Proxy Bind (${mcBind})`,
       ok: !mcInUse,
-      detail: mcInUse ? `${mcBind} is currently in use` : `${mcBind} (available)`,
-      severity: mcInUse ? 'warn' : 'info',
+      detail: mcProbe.permissionDenied
+        ? `${mcBind} permission denied (EACCES; requires root or CAP_NET_BIND_SERVICE for port < 1024)`
+        : mcProbe.inUse
+          ? `${mcBind} is currently in use`
+          : `${mcBind} (available)`,
+      severity: mcProbe.permissionDenied ? 'error' : mcProbe.inUse ? 'warn' : 'info',
     },
   ];
 

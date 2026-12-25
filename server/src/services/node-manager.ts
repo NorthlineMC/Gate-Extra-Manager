@@ -12,6 +12,7 @@ import {
   type NodeSummary,
   type NodeTestResult,
 } from '@gate-manager/shared';
+import { atomicWriteFile } from '../utils/atomic-file.js';
 import { AppError } from '../utils/errors.js';
 import { GateRpcClient, GateRpcError, normalizeApiBaseUrl } from './gate-rpc-client.js';
 import type { RuntimeManager } from './runtime-manager.js';
@@ -100,21 +101,13 @@ export class NodeManager {
   }
 
   private async persist(): Promise<void> {
-    const dir = path.dirname(this.filePath);
-    await fs.mkdir(dir, { recursive: true });
     const payload: StoredNodesFile = {
       version: 1,
       nodes: this.remoteNodes,
     };
-    const tmpPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
     const body = JSON.stringify(payload, null, 2) + '\n';
-    await fs.writeFile(tmpPath, body, 'utf8');
-    try {
-      await fs.rename(tmpPath, this.filePath);
-    } catch {
-      await fs.writeFile(this.filePath, body, 'utf8');
-      await fs.unlink(tmpPath).catch(() => undefined);
-    }
+    // Restrictive 0o600 permissions on POSIX because nodes.json stores remote Bearer authTokens
+    await atomicWriteFile(this.filePath, body, { mode: 0o600 });
   }
 
   private generateNodeId(name: string): string {

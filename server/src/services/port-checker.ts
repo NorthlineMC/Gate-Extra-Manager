@@ -577,13 +577,18 @@ export async function validateLinesWithOsProbe(
 
     const probe = await probeFn(grp.host, grp.port);
     if (probe.inUse) {
+      const isPermissionDenied = probe.error === 'EACCES';
       issues.push({
         severity: 'error',
         code: ERROR_CODES.PORT_IN_USE,
         field: 'listenPort',
         role: 'mc_proxy',
-        conflictingWith: `${listenKey} (OS process)`,
-        message: `Port ${listenKey} is already occupied by another process (${probe.error ?? 'EADDRINUSE'}).`,
+        conflictingWith: isPermissionDenied
+          ? `${listenKey} (privileged port / EACCES)`
+          : `${listenKey} (OS process)`,
+        message: isPermissionDenied
+          ? `Permission denied binding port ${listenKey} (EACCES). Ports below 1024 require root privileges or CAP_NET_BIND_SERVICE on Linux.`
+          : `Port ${listenKey} is already occupied by another process (${probe.error ?? 'EADDRINUSE'}).`,
       });
     }
   }

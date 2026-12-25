@@ -188,6 +188,7 @@ export class LogBuffer {
   private listeners = new Set<LogListener>();
   private logFilePath: string | null = null;
   private readonly maxLogFileBytes = 10 * 1024 * 1024; // 10 MiB
+  private writeChain: Promise<void> = Promise.resolve();
 
   constructor(maxEntries = 3000) {
     this.maxEntries = maxEntries;
@@ -205,20 +206,24 @@ export class LogBuffer {
   private persistLine(rawLine: string): void {
     if (!this.logFilePath) return;
     const target = this.logFilePath;
-    try {
-      const st = fs.existsSync(target) ? fs.statSync(target) : null;
-      if (st && st.size >= this.maxLogFileBytes) {
-        const rotated = `${target}.1`;
+    this.writeChain = this.writeChain
+      .then(async () => {
         try {
-          fs.renameSync(target, rotated);
+          const st = await fs.promises.stat(target).catch(() => null);
+          if (st && st.size >= this.maxLogFileBytes) {
+            const rotated = `${target}.1`;
+            await fs.promises.rename(target, rotated).catch(() => undefined);
+          }
+          await fs.promises.appendFile(target, `${rawLine}\n`, 'utf8');
         } catch {
-          // ignore rotation failure
+          // ignore persistence errors so logging never crashes the manager
         }
-      }
-      fs.appendFile(target, `${rawLine}\n`, 'utf8', () => undefined);
-    } catch {
-      // ignore persistence errors so logging never crashes the manager
-    }
+      })
+      .catch(() => undefined);
+  }
+
+  public async flush(): Promise<void> {
+    await this.writeChain;
   }
 
   public push(input: Omit<LogEntry, 'id'>): LogEntry {

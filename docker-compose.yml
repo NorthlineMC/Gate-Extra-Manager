@@ -5,6 +5,8 @@ services:
       dockerfile: Dockerfile
     container_name: gate-extra-manager
     restart: unless-stopped
+    stop_signal: SIGTERM
+    stop_grace_period: 30s
     ports:
       # Web management panel (bind to 127.0.0.1 behind a reverse proxy in production)
       - "127.0.0.1:3001:3001"
@@ -13,6 +15,7 @@ services:
     environment:
       - HOST=0.0.0.0
       - PORT=3001
+      - DATA_DIR=/app/data
       - GATE_MANAGER_DATA_DIR=/app/data
       # Optional: require X-Setup-Token header during first-run initialization
       # - GATE_MANAGER_SETUP_TOKEN=replace-with-strong-random-token

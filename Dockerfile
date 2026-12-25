@@ -8,7 +8,8 @@ COPY packages/shared/package.json packages/shared/
 COPY server/package.json server/
 COPY web/package.json web/
 
-RUN npm ci --workspaces=false
+# Skip postinstall until workspace sources are copied below
+RUN npm ci --ignore-scripts
 
 COPY packages/shared packages/shared
 COPY server server
@@ -22,11 +23,15 @@ WORKDIR /app
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3001 \
+    DATA_DIR=/app/data \
     GATE_MANAGER_DATA_DIR=/app/data
 
-RUN groupadd --system --gid 10001 gate \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates git tar \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 gate \
     && useradd --system --uid 10001 --gid gate --home-dir /app --shell /sbin/nologin gate \
-    && mkdir -p /app/data/bin /app/data/backups /app/data/logs /app/data/instances \
+    && mkdir -p /app/data/bin /app/data/backups /app/data/logs /app/data/instances /app/data/temp \
     && chown -R gate:gate /app
 
 COPY --from=builder --chown=gate:gate /app/package.json ./

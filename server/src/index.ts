@@ -6,7 +6,7 @@ async function main(): Promise<void> {
   const host = process.env.HOST || '0.0.0.0';
   const dataDir = process.env.GATE_MANAGER_DATA_DIR || process.env.DATA_DIR || undefined;
 
-  const { app, runtimeManager } = await createApp({
+  const { app, runtimeManager, logBuffer } = await createApp({
     dataDir,
     enableBackgroundTimers: true,
     logger: process.env.LOG_HTTP === 'true',
@@ -19,12 +19,24 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[gate-manager] Received ${signal}, shutting down gracefully...`);
+    logBuffer.emit('INFO', 'manager', `Received ${signal}, shutting down gracefully...`);
+
+    const forceExitTimer = setTimeout(() => {
+      console.error('[gate-manager] Graceful shutdown timed out, forcing exit.');
+      process.exit(1);
+    }, 15000);
+    forceExitTimer.unref();
+
     try {
       await runtimeManager.shutdown();
       await app.close();
+      await logBuffer.flush();
+      clearTimeout(forceExitTimer);
       process.exit(0);
     } catch (err) {
       console.error('[gate-manager] Error during shutdown:', err);
+      await logBuffer.flush().catch(() => undefined);
+      clearTimeout(forceExitTimer);
       process.exit(1);
     }
   };

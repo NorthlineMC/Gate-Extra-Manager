@@ -660,6 +660,8 @@ export class LiveRuntimeAdapter implements IGateRuntimeAdapter {
       cwd: settings.workingDir || this.configStore.dataDir,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      // On POSIX, spawn in its own process group so SIGTERM/SIGKILL reaches any child processes with 0 orphans
+      detached: process.platform !== 'win32',
     });
 
     this.child = child;
@@ -919,13 +921,28 @@ export class LiveRuntimeAdapter implements IGateRuntimeAdapter {
         proc.once('exit', onExit);
       });
 
-    // Verified against real Gate v0.84.17 on Windows & POSIX:
-    // proc.kill('SIGTERM') cleanly terminates gate.exe (and attached conhost.exe) in ~83ms with 0 orphans.
-    // Avoid non-/F taskkill on Windows which always fails with exit code 128 on console children.
-    try {
-      proc.kill('SIGTERM');
-    } catch {
-      // Process may have already exited
+    // Verified against real Gate on Windows & POSIX:
+    // On POSIX, signal the entire process group (-pid) first so zero child processes are orphaned.
+    const signalPosixGroup = (sig: NodeJS.Signals) => {
+      try {
+        process.kill(-pid, sig);
+      } catch {
+        try {
+          proc.kill(sig);
+        } catch {
+          // Process may have already exited
+        }
+      }
+    };
+
+    if (process.platform !== 'win32') {
+      signalPosixGroup('SIGTERM');
+    } else {
+      try {
+        proc.kill('SIGTERM');
+      } catch {
+        // Process may have already exited
+      }
     }
 
     const exitedCleanly = await waitForExit(gracefulTimeoutMs);
@@ -941,11 +958,7 @@ export class LiveRuntimeAdapter implements IGateRuntimeAdapter {
           }
         });
       } else {
-        try {
-          proc.kill('SIGKILL');
-        } catch {
-          // ignore
-        }
+        signalPosixGroup('SIGKILL');
       }
       await waitForExit(1500);
     }

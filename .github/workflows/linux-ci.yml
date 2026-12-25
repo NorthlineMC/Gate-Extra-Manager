@@ -1,0 +1,98 @@
+name: Linux CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux-build-and-e2e:
+    name: Linux Build & Real Gate Extra E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Gate Extra Manager
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Clone NorthlineMC/Gate-Extra
+        run: |
+          git clone --depth 1 https://github.com/NorthlineMC/Gate-Extra.git /tmp/gate-extra-src
+
+      - name: Setup Go (matching Gate-Extra go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: /tmp/gate-extra-src/go.mod
+          cache: true
+          cache-dependency-path: /tmp/gate-extra-src/go.sum
+
+      - name: Build real Linux gate-extra binary
+        run: |
+          mkdir -p data/bin
+          SHORT_SHA="$(git -C /tmp/gate-extra-src rev-parse --short HEAD)"
+          (cd /tmp/gate-extra-src && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X 'go.minekube.com/gate/pkg/version.Version=extra-${SHORT_SHA}'" -o "$GITHUB_WORKSPACE/data/bin/gate-extra" .)
+          chmod 0755 data/bin/gate-extra
+          ./data/bin/gate-extra --version
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build all workspaces
+        run: npm run build
+
+      - name: Run full test suite (including real Linux gate-extra E2E)
+        run: npm test
+
+  linux-docker-smoke:
+    name: Linux Docker Build & Smoke Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Gate Extra Manager
+        uses: actions/checkout@v4
+
+      - name: Build production Docker image
+        run: docker build -t gate-extra-manager:ci .
+
+      - name: Run container & verify health, setup status, and graceful SIGTERM stop
+        run: |
+          docker run -d --name gem-smoke -p 127.0.0.1:3001:3001 gate-extra-manager:ci
+
+          # Wait for /api/v1/health to return HTTP 200
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3001/api/v1/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+
+          HEALTH_BODY="$(curl -fsS http://127.0.0.1:3001/api/v1/health)"
+          echo "Health response: $HEALTH_BODY"
+          echo "$HEALTH_BODY" | grep -q '"ok":true'
+
+          SETUP_BODY="$(curl -fsS http://127.0.0.1:3001/api/v1/setup/status)"
+          echo "Setup status response: $SETUP_BODY"
+          echo "$SETUP_BODY" | grep -q '"initialized":false'
+
+          # Verify graceful SIGTERM shutdown exits cleanly with code 0
+          docker stop --time 15 gem-smoke
+          EXIT_CODE="$(docker inspect -f '{{.State.ExitCode}}' gem-smoke)"
+          echo "Container exit code after SIGTERM: $EXIT_CODE"
+          test "$EXIT_CODE" -eq 0
+
+      - name: Cleanup container
+        if: always()
+        run: |
+          docker logs gem-smoke || true
+          docker rm -f gem-smoke || true

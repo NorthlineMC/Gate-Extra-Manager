@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ERROR_CODES, type AuthUser, type LoginResponse } from '@gate-manager/shared';
+import { atomicWriteFile } from '../utils/atomic-file.js';
 import { AppError } from '../utils/errors.js';
 
 export interface StoredAdminUser {
@@ -188,16 +189,8 @@ export class AuthStore {
   }
 
   private async persist(): Promise<void> {
-    await fs.mkdir(this.dataDir, { recursive: true });
     const content = JSON.stringify(this.state, null, 2) + '\n';
-    const tmpPath = `${this.authFilePath}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(tmpPath, content, { encoding: 'utf8', mode: 0o600 });
-    try {
-      await fs.rename(tmpPath, this.authFilePath);
-    } catch {
-      await fs.writeFile(this.authFilePath, content, { encoding: 'utf8', mode: 0o600 });
-      await fs.unlink(tmpPath).catch(() => undefined);
-    }
+    await atomicWriteFile(this.authFilePath, content, { mode: 0o600 });
   }
 
   public isInitialized(): boolean {
