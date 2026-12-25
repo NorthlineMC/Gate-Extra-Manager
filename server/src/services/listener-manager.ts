@@ -604,6 +604,7 @@ export class MultiInstanceListenerEngine implements IListenerEngine {
       lines: [...group.lines],
     };
 
+    await fs.promises.mkdir(instanceDir, { recursive: true });
     const child = spawn(binaryPath, ['-c', configPath], {
       cwd: instanceDir,
       stdio: ['ignore', 'pipe', 'pipe'],

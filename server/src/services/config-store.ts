@@ -176,6 +176,20 @@ export class ConfigStore {
       needsPersist = true;
     }
 
+    // Validate stored workingDir exists (e.g. after migrating data/ across Windows/Linux/Docker)
+    if (this.managerSettings.workingDir) {
+      try {
+        const st = await fs.stat(this.managerSettings.workingDir);
+        if (!st.isDirectory()) {
+          this.managerSettings.workingDir = this.dataDir;
+          needsPersist = true;
+        }
+      } catch {
+        this.managerSettings.workingDir = this.dataDir;
+        needsPersist = true;
+      }
+    }
+
     // Auto-detect local data/bin/gate-extra(.exe) or gate(.exe) if gateBinaryPath is unset
     if (!this.managerSettings.gateBinaryPath) {
       const candidates =

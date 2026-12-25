@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs/promises';
 import { promisify } from 'node:util';
 import {
   DEFAULT_GATE_API_BIND,
@@ -655,9 +656,26 @@ export class LiveRuntimeAdapter implements IGateRuntimeAdapter {
     this.runtimeState = 'starting';
     this.eventBus.emit('runtime', 'runtime.status', { runtimeState: 'starting' });
 
+    // Ensure spawn cwd actually exists (Node.js throws cryptic `spawn <bin> ENOENT` when cwd is missing)
+    let spawnCwd = settings.workingDir?.trim() || this.configStore.dataDir;
+    try {
+      const st = await fs.stat(spawnCwd);
+      if (!st.isDirectory()) {
+        throw new Error('not a directory');
+      }
+    } catch {
+      this.logBuffer.emit(
+        'WARN',
+        'manager',
+        `Configured workingDir "${spawnCwd}" does not exist; falling back to dataDir "${this.configStore.dataDir}"`,
+      );
+      spawnCwd = this.configStore.dataDir;
+      await fs.mkdir(spawnCwd, { recursive: true });
+    }
+
     const args = ['-c', this.configStore.getConfigPath(), ...settings.extraArgs];
     const child = spawn(binary.path, args, {
-      cwd: settings.workingDir || this.configStore.dataDir,
+      cwd: spawnCwd,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
       // On POSIX, spawn in its own process group so SIGTERM/SIGKILL reaches any child processes with 0 orphans
@@ -694,7 +712,12 @@ export class LiveRuntimeAdapter implements IGateRuntimeAdapter {
         };
 
         const onStartupError = (err: Error) => {
-          finish({ ok: false, reason: `Failed to spawn Gate process: ${err.message}` });
+          const code = (err as NodeJS.ErrnoException).code;
+          const extraHint =
+            code === 'ENOENT'
+              ? ` (binary="${binary.path}", cwd="${spawnCwd}" — check binary exists, has +x permission, and dynamic loader glibc is present)`
+              : '';
+          finish({ ok: false, reason: `Failed to spawn Gate process: ${err.message}${extraHint}` });
         };
 
         const onStartupExit = (code: number | null, signal: NodeJS.Signals | null) => {
