@@ -218,21 +218,25 @@ export const SetupPage: React.FC = () => {
   };
 
   const selectedKernelLabel =
-    installGate === 'gate_extra'
-      ? setupStatus?.gateExtraAvailable
-        ? isZh
-          ? 'Gate Extra（本地已就绪）'
-          : 'Gate Extra (Ready locally)'
-        : isZh
-          ? 'Gate Extra（拉取源码并编译）'
-          : 'Gate Extra (Clone & build from source)'
-      : installGate === 'official'
-        ? isZh
-          ? 'Gate 官方版（下载 Release）'
-          : 'Official Gate (Download release)'
-        : isZh
-          ? '稍后配置 / 已有程序'
-          : 'Configure later / Existing binary';
+    installGate === 'both'
+      ? isZh
+        ? '同时安装（Gate Extra + 官方 Gate，默认启用 Gate Extra）'
+        : 'Both (Gate Extra + Official Gate, Gate Extra active)'
+      : installGate === 'gate_extra'
+        ? setupStatus?.gateExtraAvailable
+          ? isZh
+            ? 'Gate Extra（本地已就绪）'
+            : 'Gate Extra (Ready locally)'
+          : isZh
+            ? 'Gate Extra（按系统环境源码编译）'
+            : 'Gate Extra (Build from source)'
+        : installGate === 'official'
+          ? isZh
+            ? 'Gate 官方版（下载 Release）'
+            : 'Official Gate (Download release)'
+          : isZh
+            ? '稍后配置 / 已有程序'
+            : 'Configure later / Existing binary';
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -335,17 +339,17 @@ export const SetupPage: React.FC = () => {
 
         {/* Streamlined Admin & Kernel Form */}
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-          {/* Primary Kernel Selection: Gate Extra vs Official Gate */}
+          {/* Primary Kernel Selection: Gate Extra, Official Gate, or Both */}
           <Panel padding="none">
             <PanelHeader
               title={isZh ? '选择代理内核' : 'Select Proxy Kernel'}
               subtitle={
                 isZh
-                  ? '安装路径统一存放于项目 data/bin 目录'
-                  : 'Installed binary is stored under project data/bin'
+                  ? '支持同时安装并随时切换；内核存放于项目 data/bin 目录，自动适配当前系统架构'
+                  : 'Both kernels can coexist in data/bin and switch anytime; auto-matches host OS/arch'
               }
             />
-            <div className="grid grid-cols-1 gap-2.5 p-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2.5 p-4 sm:grid-cols-3">
               <button
                 type="button"
                 onClick={() => setInstallGate('gate_extra')}
@@ -365,17 +369,17 @@ export const SetupPage: React.FC = () => {
                 </div>
                 <div className="mt-1 text-[12px] text-[var(--text-secondary)]">
                   {isZh
-                    ? '支持单进程多端口、单端口多域名、Hypixel 优化与分段网络诊断。'
-                    : 'Native multi-port, single-port multi-domain, Hypixel optimization & diagnostics.'}
+                    ? '多端口独立转发、单端口多域名、Hypixel 优化与分段网络诊断。'
+                    : 'Multi-port, multi-domain, Hypixel optimization & diagnostics.'}
                 </div>
                 <div className="mt-1.5 text-[11px] text-[var(--text-muted)]">
                   {setupStatus?.gateExtraAvailable
                     ? isZh
-                      ? '检测到 data/bin 已有可执行文件，将直接使用'
+                      ? 'data/bin 已有可执行文件，将直接使用'
                       : 'Detected in data/bin — ready to use'
                     : isZh
-                      ? '将自动拉取 NorthlineMC/Gate-Extra 源码并编译（需本机 Go + Git）'
-                      : 'Clones NorthlineMC/Gate-Extra and builds from source (requires Go + Git)'}
+                      ? '自动拉取源码并按当前系统环境编译（需 Go + Git）'
+                      : 'Clones & compiles for host OS/arch (requires Go + Git)'}
                 </div>
               </button>
 
@@ -398,13 +402,42 @@ export const SetupPage: React.FC = () => {
                 </div>
                 <div className="mt-1 text-[12px] text-[var(--text-secondary)]">
                   {isZh
-                    ? 'Minekube 上游官方代理，适合仅需标准单监听转发的环境。'
-                    : 'Upstream Minekube Gate proxy for standard single-listener forwarding.'}
+                    ? 'Minekube 上游官方代理，适合标准单监听转发环境。'
+                    : 'Upstream Minekube Gate for standard single-listener setups.'}
                 </div>
                 <div className="mt-1.5 text-[11px] text-[var(--text-muted)]">
                   {isZh
-                    ? '从 GitHub Releases 自动下载预编译二进制并校验 SHA-256'
-                    : 'Downloads prebuilt binary from GitHub Releases with SHA-256 check'}
+                    ? '从 GitHub Releases 下载对应系统架构并校验 SHA-256'
+                    : 'Downloads prebuilt host binary with SHA-256 check'}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setInstallGate('both')}
+                className={`rounded-[6px] border p-3 text-left transition-colors ${
+                  installGate === 'both'
+                    ? 'border-[var(--accent)] bg-[var(--accent-subtle)]'
+                    : 'border-[var(--border-default)] bg-[var(--bg-surface)] hover:bg-[var(--state-hover-bg)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                    {isZh ? '同时安装两个内核' : 'Install Both'}
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    {isZh ? '可随时切换' : 'Dual'}
+                  </span>
+                </div>
+                <div className="mt-1 text-[12px] text-[var(--text-secondary)]">
+                  {isZh
+                    ? '同时部署 Gate Extra 与官方 Gate，默认启用 Gate Extra。'
+                    : 'Installs both Gate Extra and Official Gate (Gate Extra active).'}
+                </div>
+                <div className="mt-1.5 text-[11px] text-[var(--text-muted)]">
+                  {isZh
+                    ? '进入面板后可在「设置」中一键切换运行内核'
+                    : 'Switch between kernels anytime with 1 click in Settings'}
                 </div>
               </button>
             </div>
@@ -667,10 +700,12 @@ export const SetupPage: React.FC = () => {
 
           <div className="flex items-center justify-between gap-3">
             <span className="text-[12px] text-[var(--text-muted)]">
-              {submitting && installGate === 'gate_extra' && !setupStatus?.gateExtraAvailable
+              {submitting &&
+              (installGate === 'both' ||
+                (installGate === 'gate_extra' && !setupStatus?.gateExtraAvailable))
                 ? isZh
-                  ? '正在拉取 Gate Extra 源码并编译，首次构建可能需要 1–3 分钟…'
-                  : 'Cloning & compiling Gate Extra from source (may take 1–3 minutes)…'
+                  ? '正在安装并按当前系统环境编译内核，首次构建可能需要 1–3 分钟…'
+                  : 'Installing & compiling kernel for host OS/arch (may take 1–3 minutes)…'
                 : ''}
             </span>
             <Button type="submit" variant="primary" loading={submitting} disabled={submitting}>

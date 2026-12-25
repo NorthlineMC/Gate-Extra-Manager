@@ -13,6 +13,7 @@ import type { FastifyInstance } from 'fastify';
 import type { AuthStore } from '../services/auth-store.js';
 import {
   detectGateBinary,
+  installBothKernels,
   installGateBinary,
   installGateExtraBinary,
 } from '../services/binary-manager.js';
@@ -124,10 +125,22 @@ export async function registerSetupRoutes(
       let gateInstalled = false;
       const installMode = body.installGate ?? 'none';
 
-      if (installMode === 'official') {
+      if (installMode === 'both') {
+        const installed = await installBothKernels({
+          binDir: configStore.binDir,
+          dataDir: configStore.dataDir,
+          version: 'latest',
+          activeKernel: body.activeKernel ?? 'gate_extra',
+          onLog: (msg) => logBuffer.emit('INFO', 'manager', msg),
+        });
+        resolvedBinaryPath = installed.path;
+        resolvedBinaryVersion = installed.version;
+        gateInstalled = true;
+      } else if (installMode === 'official') {
         const installed = await installGateBinary({
           version: 'latest',
           binDir: configStore.binDir,
+          dataDir: configStore.dataDir,
         });
         resolvedBinaryPath = installed.path;
         resolvedBinaryVersion = installed.version;

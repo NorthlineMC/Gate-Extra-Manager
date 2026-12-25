@@ -629,11 +629,51 @@ export interface DetectBinaryRequest {
 }
 
 export type ProxyKernelType = 'gate_extra' | 'official';
+export type InstallKernelTarget = ProxyKernelType | 'both';
+
+export interface BuildEnvironmentInfo {
+  os: string;
+  arch: string;
+  goFound: boolean;
+  goVersion: string | null;
+  goPath: string | null;
+  gitFound: boolean;
+  gitPath: string | null;
+}
+
+export interface InstalledKernelItem {
+  kernel: ProxyKernelType;
+  installed: boolean;
+  active: boolean;
+  path: string | null;
+  version: string | null;
+  os: string;
+  arch: string;
+  error: string;
+}
+
+export interface KernelInventoryResponse {
+  activeKernel: ProxyKernelType | 'custom' | 'none';
+  activeBinaryPath: string;
+  kernels: {
+    gateExtra: InstalledKernelItem;
+    official: InstalledKernelItem;
+  };
+  buildEnv: BuildEnvironmentInfo;
+}
+
+export interface SwitchKernelRequest {
+  kernel: ProxyKernelType;
+}
 
 export interface InstallBinaryRequest {
-  kernel?: ProxyKernelType;
+  kernel?: InstallKernelTarget;
   version?: string;
   forceRebuild?: boolean;
+  buildFromSource?: boolean;
+  targetOs?: string;
+  targetArch?: string;
+  activeKernel?: ProxyKernelType;
 }
 
 export interface InstallBinaryResponse {
@@ -641,8 +681,11 @@ export interface InstallBinaryResponse {
   path: string;
   version: string;
   sha256Verified: boolean;
-  kernel?: ProxyKernelType;
+  kernel?: InstallKernelTarget;
   method?: 'release_download' | 'source_build' | 'existing_local';
+  os?: string;
+  arch?: string;
+  installedKernels?: InstallBinaryResponse[];
 }
 
 export type BinaryInstallResult = InstallBinaryResponse;
@@ -788,6 +831,7 @@ export interface SetupInitializeRequest {
   gateBinaryPath?: string;
   externalApiBind?: string;
   installGate?: SetupInstallGateMode;
+  activeKernel?: ProxyKernelType;
 }
 
 export interface AuthUser {

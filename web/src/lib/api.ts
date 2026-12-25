@@ -15,6 +15,8 @@ import type {
   GateSettingsUpdateRequest,
   InstallBinaryRequest,
   InstallBinaryResponse,
+  KernelInventoryResponse,
+  ProxyKernelType,
   LiteRoute,
   LiteRouteInput,
   LiteRouteTestRequest,
@@ -503,6 +505,14 @@ export const api = {
     request<BinaryInfo>('/settings/manager/detect-binary', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  getKernels: () => request<KernelInventoryResponse>('/settings/manager/kernels'),
+
+  switchKernel: (kernel: ProxyKernelType) =>
+    request<KernelInventoryResponse>('/settings/manager/switch-kernel', {
+      method: 'POST',
+      body: JSON.stringify({ kernel }),
     }),
 
   installBinary: (payload: InstallBinaryRequest = { version: 'latest' }) =>

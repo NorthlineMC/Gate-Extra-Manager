@@ -745,9 +745,17 @@ export const detectBinaryRequestSchema = z.object({
 });
 
 export const installBinaryRequestSchema = z.object({
-  kernel: z.enum(['gate_extra', 'official']).optional().default('official'),
+  kernel: z.enum(['gate_extra', 'official', 'both']).optional().default('official'),
   version: z.string().optional().default('latest'),
   forceRebuild: z.boolean().optional().default(false),
+  buildFromSource: z.boolean().optional().default(false),
+  targetOs: z.enum(['linux', 'windows', 'darwin']).optional(),
+  targetArch: z.enum(['amd64', 'arm64', '386']).optional(),
+  activeKernel: z.enum(['gate_extra', 'official']).optional(),
+});
+
+export const switchKernelRequestSchema = z.object({
+  kernel: z.enum(['gate_extra', 'official']),
 });
 
 export const runtimeStopRequestSchema = z.object({
@@ -820,6 +828,7 @@ export const setupInitializeRequestSchema = z.object({
   gateBinaryPath: z.string().optional(),
   externalApiBind: z.string().optional(),
   installGate: setupInstallGateModeSchema.optional().default('none'),
+  activeKernel: z.enum(['gate_extra', 'official']).optional(),
 });
 
 export const authUserSchema = z.object({

@@ -41,7 +41,7 @@ describe('port defaults, roles, error codes, and DEFAULT_GATE_CONFIG_YAML', () =
     expect(PORT_ROLES).toEqual(['web_panel', 'gate_api', 'mc_proxy', 'target_server']);
     expect(PROXY_LINE_MODES).toEqual(['multi_port', 'multi_domain']);
     expect(LISTENER_ENGINES).toEqual(['gate_extra', 'multi_instance']);
-    expect(SETUP_INSTALL_GATE_MODES).toEqual(['none', 'official', 'gate_extra']);
+    expect(SETUP_INSTALL_GATE_MODES).toEqual(['none', 'official', 'gate_extra', 'both']);
   });
 
   it('includes all required auth, setup, and port ERROR_CODES', () => {

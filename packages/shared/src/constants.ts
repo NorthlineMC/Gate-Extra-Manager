@@ -19,7 +19,7 @@ export type ProxyLineMode = (typeof PROXY_LINE_MODES)[number];
 export const LISTENER_ENGINES = ['gate_extra', 'multi_instance'] as const;
 export type ListenerEngine = (typeof LISTENER_ENGINES)[number];
 
-export const SETUP_INSTALL_GATE_MODES = ['none', 'official', 'gate_extra'] as const;
+export const SETUP_INSTALL_GATE_MODES = ['none', 'official', 'gate_extra', 'both'] as const;
 export type SetupInstallGateMode = (typeof SETUP_INSTALL_GATE_MODES)[number];
 
 export const SECRET_UNCHANGED_SENTINEL = '__UNCHANGED__';

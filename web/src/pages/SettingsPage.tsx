@@ -12,7 +12,10 @@ import {
   type BinaryInfo,
   type ForwardingMode,
   type GateSettings,
+  type InstallKernelTarget,
+  type KernelInventoryResponse,
   type ManagerSettings,
+  type ProxyKernelType,
   type RuntimeMode,
 } from '@gate-manager/shared';
 import { api, ApiClientError } from '../lib/api';
@@ -106,7 +109,10 @@ export const SettingsPage: React.FC = () => {
   const [extraArgsText, setExtraArgsText] = useState('');
   const [detecting, setDetecting] = useState(false);
   const [binaryInfo, setBinaryInfo] = useState<BinaryInfo | null>(null);
-  const [installKernel, setInstallKernel] = useState<'gate_extra' | 'official'>('gate_extra');
+  const [kernelInventory, setKernelInventory] = useState<KernelInventoryResponse | null>(null);
+  const [switchingKernel, setSwitchingKernel] = useState<ProxyKernelType | null>(null);
+  const [installKernel, setInstallKernel] = useState<InstallKernelTarget>('both');
+  const [installBuildFromSource, setInstallBuildFromSource] = useState(false);
   const [installVersion, setInstallVersion] = useState('latest');
   const [installing, setInstalling] = useState(false);
   const [testingExternal, setTestingExternal] = useState(false);
@@ -121,14 +127,16 @@ export const SettingsPage: React.FC = () => {
 
   const loadAll = useCallback(async () => {
     try {
-      const [gateRes, mgrRes, routingRes] = await Promise.all([
+      const [gateRes, mgrRes, routingRes, kernelsRes] = await Promise.all([
         api.getGateSettings(),
         api.getManagerSettings(),
         api.getRouting().catch(() => null),
+        api.getKernels().catch(() => null),
       ]);
       setGate(gateRes);
       setTrustedProxiesText((gateRes.forwarding.proxyProtocolTrustedProxies ?? []).join('\n'));
       setManager(mgrRes);
+      setKernelInventory(kernelsRes);
       setExtraArgsText((mgrRes.extraArgs ?? []).join(' '));
       if (routingRes) setLiteEnabled(routingRes.liteEnabled);
       setGateDirty(false);
@@ -302,19 +310,56 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
-  const handleInstallBinary = async () => {
+  const handleSwitchKernel = async (kernel: ProxyKernelType) => {
+    setSwitchingKernel(kernel);
+    try {
+      const updated = await api.switchKernel(kernel);
+      setKernelInventory(updated);
+      if (updated.activeBinaryPath) {
+        updateManager((m) => ({ ...m, gateBinaryPath: updated.activeBinaryPath }));
+      }
+      toast.success(
+        locale === 'zh-CN'
+          ? `已切换活动内核为 ${kernel === 'gate_extra' ? 'Gate Extra' : 'Gate（官方版）'}（如进程正在运行，重启后生效）`
+          : `Switched active kernel to ${kernel === 'gate_extra' ? 'Gate Extra' : 'Official Gate'} (restart if running)`,
+      );
+      await refreshStatus();
+    } catch (err) {
+      toast.error(t('toast.error'), err instanceof ApiClientError ? err.message : String(err));
+    } finally {
+      setSwitchingKernel(null);
+    }
+  };
+
+  const handleInstallBinary = async (override?: {
+    kernel?: InstallKernelTarget;
+    forceRebuild?: boolean;
+    buildFromSource?: boolean;
+  }) => {
+    const targetKernel = override?.kernel ?? installKernel;
+    const useSource = override?.buildFromSource ?? installBuildFromSource;
+    const forceRebuild =
+      override?.forceRebuild ?? (targetKernel === 'gate_extra' || targetKernel === 'both');
     setInstalling(true);
     try {
       const res = await api.installBinary({
-        kernel: installKernel,
+        kernel: targetKernel,
         version: installVersion.trim() || 'latest',
-        forceRebuild: installKernel === 'gate_extra',
+        forceRebuild,
+        buildFromSource: useSource,
+        activeKernel: targetKernel === 'official' ? 'official' : 'gate_extra',
       });
-      if (res.method === 'source_build') {
+      if (res.kernel === 'both' && res.installedKernels) {
         toast.success(
           locale === 'zh-CN'
-            ? `Gate Extra 源码编译安装成功 (${res.version}) → ${res.path}`
-            : `Gate Extra built from source (${res.version}) → ${res.path}`,
+            ? `已同时安装 Gate Extra 与官方 Gate（${res.os}/${res.arch}），当前启用 ${res.path}`
+            : `Installed both Gate Extra and Official Gate (${res.os}/${res.arch}), active: ${res.path}`,
+        );
+      } else if (res.method === 'source_build') {
+        toast.success(
+          locale === 'zh-CN'
+            ? `${targetKernel === 'gate_extra' ? 'Gate Extra' : 'Gate'} 源码编译成功 (${res.version} · ${res.os}/${res.arch}) → ${res.path}`
+            : `Built from source (${res.version} · ${res.os}/${res.arch}) → ${res.path}`,
         );
       } else if (res.sha256Verified) {
         toast.success(
@@ -1837,55 +1882,176 @@ export const SettingsPage: React.FC = () => {
                     </div>
                   </FormRow>
                   <FormRow
-                    label={locale === 'zh-CN' ? '安装或切换内核' : 'Install / Switch Kernel'}
+                    label={locale === 'zh-CN' ? '双内核共存与编译' : 'Installed Kernels & Build'}
                     hint={
-                      installKernel === 'gate_extra'
+                      kernelInventory
                         ? locale === 'zh-CN'
-                          ? '拉取 NorthlineMC/Gate-Extra 最新源码并编译到 data/bin（需本机 Go + Git）'
-                          : 'Clones/updates NorthlineMC/Gate-Extra and compiles to data/bin (requires Go + Git)'
+                          ? `当前系统环境：${kernelInventory.buildEnv.os}/${kernelInventory.buildEnv.arch} · Go ${kernelInventory.buildEnv.goFound ? kernelInventory.buildEnv.goVersion || '已就绪' : '未安装'} · Git ${kernelInventory.buildEnv.gitFound ? '已就绪' : '未安装'}`
+                          : `Host env: ${kernelInventory.buildEnv.os}/${kernelInventory.buildEnv.arch} · Go ${kernelInventory.buildEnv.goFound ? kernelInventory.buildEnv.goVersion || 'ready' : 'missing'} · Git ${kernelInventory.buildEnv.gitFound ? 'ready' : 'missing'}`
                         : t('settings.mgr.installDirNote')
                     }
                   >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        value={installKernel}
-                        onChange={(e) =>
-                          setInstallKernel(e.target.value as 'gate_extra' | 'official')
-                        }
-                        className="h-8 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-input)] px-2 text-[12px] text-[var(--text-primary)]"
-                      >
-                        <option value="gate_extra">
-                          {locale === 'zh-CN'
-                            ? 'Gate Extra（拉取源码编译）'
-                            : 'Gate Extra (Build from source)'}
-                        </option>
-                        <option value="official">
-                          {locale === 'zh-CN'
-                            ? 'Gate 官方版（下载 Release）'
-                            : 'Official Gate (Download release)'}
-                        </option>
-                      </select>
-                      {installKernel === 'official' && (
-                        <Input
-                          mono
-                          value={installVersion}
-                          onChange={(e) => setInstallVersion(e.target.value)}
-                          placeholder="latest"
-                          className="max-w-[140px]"
-                        />
+                    <div className="space-y-3">
+                      {kernelInventory && (
+                        <div className="divide-y divide-[var(--border-muted)] rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-subtle)]">
+                          {[
+                            {
+                              item: kernelInventory.kernels.gateExtra,
+                              title: 'Gate Extra',
+                              desc:
+                                locale === 'zh-CN'
+                                  ? '多端口、多域名、Hypixel 优化、网络诊断'
+                                  : 'Multi-port, multi-domain, Hypixel, diagnostics',
+                            },
+                            {
+                              item: kernelInventory.kernels.official,
+                              title: locale === 'zh-CN' ? 'Gate（官方版）' : 'Gate (Official)',
+                              desc:
+                                locale === 'zh-CN'
+                                  ? 'Minekube 上游官方二进制'
+                                  : 'Upstream Minekube Gate binary',
+                            },
+                          ].map(({ item, title, desc }) => (
+                            <div
+                              key={item.kernel}
+                              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[12px]"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-medium text-[var(--text-primary)]">
+                                    {title}
+                                  </span>
+                                  <StatusDot
+                                    size="sm"
+                                    tone={item.active ? 'ok' : item.installed ? 'neutral' : 'warn'}
+                                    label={
+                                      item.active
+                                        ? locale === 'zh-CN'
+                                          ? `当前使用 (${item.version || '—'})`
+                                          : `Active (${item.version || '—'})`
+                                        : item.installed
+                                          ? locale === 'zh-CN'
+                                            ? `已安装 (${item.version || '—'})`
+                                            : `Installed (${item.version || '—'})`
+                                          : locale === 'zh-CN'
+                                            ? '未安装'
+                                            : 'Not installed'
+                                    }
+                                  />
+                                </div>
+                                <div className="text-[11px] text-[var(--text-muted)]">{desc}</div>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                {item.installed && !item.active && (
+                                  <Button
+                                    size="sm"
+                                    variant="primary"
+                                    loading={switchingKernel === item.kernel}
+                                    onClick={() => void handleSwitchKernel(item.kernel)}
+                                  >
+                                    {locale === 'zh-CN' ? '切换使用' : 'Switch'}
+                                  </Button>
+                                )}
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  loading={installing}
+                                  onClick={() =>
+                                    void handleInstallBinary({
+                                      kernel: item.kernel,
+                                      forceRebuild: item.kernel === 'gate_extra',
+                                      buildFromSource:
+                                        item.kernel === 'gate_extra' || installBuildFromSource,
+                                    })
+                                  }
+                                >
+                                  {item.kernel === 'gate_extra'
+                                    ? item.installed
+                                      ? locale === 'zh-CN'
+                                        ? '重新编译'
+                                        : 'Rebuild'
+                                      : locale === 'zh-CN'
+                                        ? '拉取编译'
+                                        : 'Build'
+                                    : item.installed
+                                      ? locale === 'zh-CN'
+                                        ? '更新'
+                                        : 'Update'
+                                      : locale === 'zh-CN'
+                                        ? '安装'
+                                        : 'Install'}
+                                </Button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       )}
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        loading={installing}
-                        onClick={() => void handleInstallBinary()}
-                      >
-                        {installKernel === 'gate_extra'
-                          ? locale === 'zh-CN'
-                            ? '拉取并编译 Gate Extra'
-                            : 'Pull & Build Gate Extra'
-                          : t('settings.mgr.installBtn')}
-                      </Button>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={installKernel}
+                          onChange={(e) =>
+                            setInstallKernel(e.target.value as InstallKernelTarget)
+                          }
+                          className="h-8 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-input)] px-2 text-[12px] text-[var(--text-primary)]"
+                        >
+                          <option value="both">
+                            {locale === 'zh-CN'
+                              ? '同时安装两个内核（Gate Extra + 官方 Gate）'
+                              : 'Install Both (Gate Extra + Official Gate)'}
+                          </option>
+                          <option value="gate_extra">
+                            {locale === 'zh-CN'
+                              ? 'Gate Extra（按系统环境源码编译）'
+                              : 'Gate Extra (Build for host env)'}
+                          </option>
+                          <option value="official">
+                            {locale === 'zh-CN'
+                              ? 'Gate 官方版（Release / 源码编译）'
+                              : 'Official Gate (Release / Source)'}
+                          </option>
+                        </select>
+                        {installKernel !== 'gate_extra' && !installBuildFromSource && (
+                          <Input
+                            mono
+                            value={installVersion}
+                            onChange={(e) => setInstallVersion(e.target.value)}
+                            placeholder="latest"
+                            className="max-w-[120px]"
+                          />
+                        )}
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={installing}
+                          onClick={() => void handleInstallBinary()}
+                        >
+                          {installKernel === 'both'
+                            ? locale === 'zh-CN'
+                              ? '同时安装两个内核'
+                              : 'Install Both'
+                            : installKernel === 'gate_extra' || installBuildFromSource
+                              ? locale === 'zh-CN'
+                                ? '按当前环境编译安装'
+                                : 'Build for Host Env'
+                              : t('settings.mgr.installBtn')}
+                        </Button>
+                      </div>
+
+                      {installKernel !== 'gate_extra' && (
+                        <label className="inline-flex items-center gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={installBuildFromSource}
+                            onChange={(e) => setInstallBuildFromSource(e.target.checked)}
+                          />
+                          <span>
+                            {locale === 'zh-CN'
+                              ? '官方 Gate 也按当前系统环境（GOOS/GOARCH）从源码编译（需本机 Go + Git）'
+                              : 'Also compile Official Gate from source for host GOOS/GOARCH (requires Go + Git)'}
+                          </span>
+                        </label>
+                      )}
                     </div>
                   </FormRow>
                 </div>

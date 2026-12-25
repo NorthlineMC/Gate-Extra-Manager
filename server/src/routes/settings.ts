@@ -5,11 +5,14 @@ import {
   installBinaryRequestSchema,
   managerSettingsUpdateSchema,
   parseHostPort,
+  switchKernelRequestSchema,
   type GateSettingsUpdateRequest,
 } from '@gate-manager/shared';
 import type { FastifyInstance } from 'fastify';
 import {
   detectGateBinary,
+  getKernelInventory,
+  installBothKernels,
   installGateBinary,
   installGateExtraBinary,
 } from '../services/binary-manager.js';
@@ -96,20 +99,87 @@ export async function registerSettingsRoutes(
     return ok(info);
   });
 
+  app.get('/api/v1/settings/manager/kernels', async () => {
+    const stored = configStore.getStoredManagerSettings();
+    const inventory = await getKernelInventory({
+      binDir: configStore.binDir,
+      dataDir: configStore.dataDir,
+      activeBinaryPath: stored.gateBinaryPath,
+    });
+    return ok(inventory);
+  });
+
+  app.post('/api/v1/settings/manager/switch-kernel', async (request) => {
+    const body = parseOrThrow(switchKernelRequestSchema, request.body ?? {});
+    const stored = configStore.getStoredManagerSettings();
+    const inventory = await getKernelInventory({
+      binDir: configStore.binDir,
+      dataDir: configStore.dataDir,
+      activeBinaryPath: stored.gateBinaryPath,
+    });
+    const target =
+      body.kernel === 'gate_extra' ? inventory.kernels.gateExtra : inventory.kernels.official;
+    if (!target.installed || !target.path) {
+      throw new AppError(
+        404,
+        ERROR_CODES.BINARY_NOT_FOUND,
+        `Requested kernel "${body.kernel}" is not installed in data/bin yet.`,
+      );
+    }
+
+    await runtimeManager.updateManagerSettings({
+      gateBinaryPath: target.path,
+    });
+    runtimeManager.logBuffer.emit(
+      'INFO',
+      'manager',
+      `Switched active proxy kernel to ${body.kernel} (${target.path})`,
+    );
+
+    const updated = await getKernelInventory({
+      binDir: configStore.binDir,
+      dataDir: configStore.dataDir,
+      activeBinaryPath: target.path,
+    });
+    return ok(updated);
+  });
+
   app.post('/api/v1/settings/manager/install-binary', async (request) => {
     const body = parseOrThrow(installBinaryRequestSchema, request.body ?? {});
+    const log = (msg: string) => runtimeManager.logBuffer.emit('INFO', 'manager', msg);
     const installed =
-      body.kernel === 'gate_extra'
-        ? await installGateExtraBinary({
+      body.kernel === 'both'
+        ? await installBothKernels({
             binDir: configStore.binDir,
             dataDir: configStore.dataDir,
-            forceRebuild: body.forceRebuild,
-            onLog: (msg) => runtimeManager.logBuffer.emit('INFO', 'manager', msg),
-          })
-        : await installGateBinary({
             version: body.version,
-            binDir: configStore.binDir,
-          });
+            forceRebuild: body.forceRebuild,
+            buildFromSource: body.buildFromSource,
+            targetOs: body.targetOs,
+            targetArch: body.targetArch,
+            activeKernel: body.activeKernel ?? 'gate_extra',
+            onLog: log,
+          })
+        : body.kernel === 'gate_extra'
+          ? await installGateExtraBinary({
+              binDir: configStore.binDir,
+              dataDir: configStore.dataDir,
+              forceRebuild: body.forceRebuild,
+              buildFromSource: body.buildFromSource,
+              targetOs: body.targetOs,
+              targetArch: body.targetArch,
+              onLog: log,
+            })
+          : await installGateBinary({
+              version: body.version,
+              binDir: configStore.binDir,
+              dataDir: configStore.dataDir,
+              buildFromSource: body.buildFromSource,
+              forceRebuild: body.forceRebuild,
+              targetOs: body.targetOs,
+              targetArch: body.targetArch,
+              onLog: log,
+            });
 
     await runtimeManager.updateManagerSettings({
       gateBinaryPath: installed.path,
