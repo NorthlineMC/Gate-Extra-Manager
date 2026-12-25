@@ -423,19 +423,30 @@ healthService:
       logger: false,
     });
 
-    // Missing gate-extra binary returns 404 BINARY_NOT_FOUND and leaves setup uninitialized
-    const missingExtra = await ctx.app.inject({
-      method: 'POST',
-      url: '/api/v1/setup/initialize',
-      payload: {
-        adminUsername: 'admin',
-        adminPassword: 'strong-password-123',
-        installGate: 'gate_extra',
-      },
-    });
-    expect(missingExtra.statusCode).toBe(404);
-    expect(missingExtra.json().error.code).toBe(ERROR_CODES.BINARY_NOT_FOUND);
-    expect(ctx.authStore.isInitialized()).toBe(false);
+    // Missing gate-extra binary (with temp toolchain auto-download disabled in unit test)
+    // returns 404 BINARY_NOT_FOUND and leaves setup uninitialized
+    const prevDisableTemp = process.env.GATE_MANAGER_DISABLE_TEMP_TOOLCHAIN;
+    process.env.GATE_MANAGER_DISABLE_TEMP_TOOLCHAIN = '1';
+    try {
+      const missingExtra = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/v1/setup/initialize',
+        payload: {
+          adminUsername: 'admin',
+          adminPassword: 'strong-password-123',
+          installGate: 'gate_extra',
+        },
+      });
+      expect(missingExtra.statusCode).toBe(404);
+      expect(missingExtra.json().error.code).toBe(ERROR_CODES.BINARY_NOT_FOUND);
+      expect(ctx.authStore.isInitialized()).toBe(false);
+    } finally {
+      if (prevDisableTemp === undefined) {
+        delete process.env.GATE_MANAGER_DISABLE_TEMP_TOOLCHAIN;
+      } else {
+        process.env.GATE_MANAGER_DISABLE_TEMP_TOOLCHAIN = prevDisableTemp;
+      }
+    }
 
     // Explicit confirmation allows non-loopback gateApiBind
     const confirmedPublic = await ctx.app.inject({

@@ -378,8 +378,8 @@ export const SetupPage: React.FC = () => {
                       ? 'data/bin 已有可执行文件，将直接使用'
                       : 'Detected in data/bin — ready to use'
                     : isZh
-                      ? '自动拉取源码并按当前系统环境编译（需 Go + Git）'
-                      : 'Clones & compiles for host OS/arch (requires Go + Git)'}
+                      ? '自动拉取源码并按系统环境编译；无 Go 时在 data/temp 建临时环境，编译后自动清理'
+                      : 'Clones & compiles for host OS/arch using temporary Go env in data/temp if needed, then cleans up'}
                 </div>
               </button>
 

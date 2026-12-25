@@ -473,6 +473,298 @@ export async function getKernelInventory(options: {
   };
 }
 
+interface GoDlFile {
+  filename: string;
+  os: string;
+  arch: string;
+  kind: string;
+  sha256: string;
+}
+
+interface GoDlRelease {
+  version: string;
+  stable: boolean;
+  files: GoDlFile[];
+}
+
+async function extractArchive(archivePath: string, destDir: string): Promise<void> {
+  await fs.mkdir(destDir, { recursive: true });
+  const lower = archivePath.toLowerCase();
+  if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
+    await execFileAsync('tar', ['-xzf', archivePath, '-C', destDir], {
+      timeout: 180000,
+      windowsHide: true,
+    });
+    return;
+  }
+  if (lower.endsWith('.zip')) {
+    if (process.platform === 'win32') {
+      try {
+        await execFileAsync('tar', ['-xf', archivePath, '-C', destDir], {
+          timeout: 180000,
+          windowsHide: true,
+        });
+        return;
+      } catch {
+        await execFileAsync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-Command',
+            `Expand-Archive -LiteralPath '${archivePath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`,
+          ],
+          { timeout: 300000, windowsHide: true },
+        );
+        return;
+      }
+    }
+    await execFileAsync('unzip', ['-q', '-o', archivePath, '-d', destDir], {
+      timeout: 180000,
+      windowsHide: true,
+    });
+    return;
+  }
+  throw new Error(`Unsupported archive format: ${archivePath}`);
+}
+
+/**
+ * Downloads a temporary Go toolchain into `<tempDir>/go` when the host has no Go installed.
+ * Verifies SHA-256 against the official Go release manifest and deletes the archive after extraction.
+ */
+async function installTempGoToolchain(
+  tempDir: string,
+  log: (msg: string) => void,
+): Promise<{ goPath: string; goRoot: string; goVersion: string }> {
+  const hostOs = mapNodePlatformToGoOs();
+  const hostArch = mapNodeArchToGoArch();
+  const expectedExt = hostOs === 'windows' ? '.zip' : '.tar.gz';
+
+  const manifestEndpoints = [
+    { api: 'https://go.dev/dl/?mode=json', dlBase: 'https://go.dev/dl/' },
+    { api: 'https://golang.google.cn/dl/?mode=json', dlBase: 'https://golang.google.cn/dl/' },
+  ];
+
+  let chosenFile: GoDlFile | null = null;
+  let chosenVersion = '';
+  let chosenDlBase = 'https://go.dev/dl/';
+  let lastErr = '';
+
+  for (const endpoint of manifestEndpoints) {
+    try {
+      const res = await fetch(endpoint.api, {
+        headers: { 'User-Agent': 'Gate-Extra-Manager/1.0' },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) {
+        lastErr = `HTTP ${res.status} from ${endpoint.api}`;
+        continue;
+      }
+      const releases = (await res.json()) as GoDlRelease[];
+      for (const rel of releases) {
+        if (!rel.stable) continue;
+        const file = rel.files.find(
+          (f) =>
+            f.kind === 'archive' &&
+            f.os === hostOs &&
+            f.arch === hostArch &&
+            f.filename.endsWith(expectedExt),
+        );
+        if (file) {
+          chosenFile = file;
+          chosenVersion = rel.version;
+          chosenDlBase = endpoint.dlBase;
+          break;
+        }
+      }
+      if (chosenFile) break;
+    } catch (err) {
+      lastErr = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  if (!chosenFile) {
+    throw new AppError(
+      503,
+      ERROR_CODES.GATE_UNAVAILABLE,
+      `未检测到本机 Go 环境，且自动获取临时 Go 工具链失败（${hostOs}/${hostArch}）：${lastErr || 'no matching archive'}`,
+    );
+  }
+
+  const archiveUrl = `${chosenDlBase}${chosenFile.filename}`;
+  const archivePath = path.join(tempDir, chosenFile.filename);
+  log(
+    `Host Go not found; downloading temporary ${chosenVersion} (${chosenFile.filename}) into data/temp...`,
+  );
+
+  const dlRes = await fetch(archiveUrl, {
+    headers: { 'User-Agent': 'Gate-Extra-Manager/1.0' },
+    signal: AbortSignal.timeout(300000),
+  });
+  if (!dlRes.ok) {
+    throw new AppError(
+      503,
+      ERROR_CODES.GATE_UNAVAILABLE,
+      `下载临时 Go 工具链失败（${archiveUrl}）：HTTP ${dlRes.status}`,
+    );
+  }
+
+  const archiveBytes = Buffer.from(await dlRes.arrayBuffer());
+  if (chosenFile.sha256) {
+    const actualSha = crypto.createHash('sha256').update(archiveBytes).digest('hex').toLowerCase();
+    if (actualSha !== chosenFile.sha256.toLowerCase()) {
+      throw new AppError(
+        500,
+        ERROR_CODES.INTERNAL_ERROR,
+        `临时 Go 工具链 SHA-256 校验失败：expected ${chosenFile.sha256}, got ${actualSha}`,
+      );
+    }
+  }
+
+  await fs.writeFile(archivePath, archiveBytes);
+  log(`Extracting temporary ${chosenVersion} toolchain...`);
+  await extractArchive(archivePath, tempDir);
+  await fs.unlink(archivePath).catch(() => undefined);
+
+  const goRoot = path.join(tempDir, 'go');
+  const goExe = hostOs === 'windows' ? 'go.exe' : 'go';
+  const goPath = path.join(goRoot, 'bin', goExe);
+  if (!(await fileExists(goPath))) {
+    throw new AppError(
+      500,
+      ERROR_CODES.INTERNAL_ERROR,
+      `临时 Go 工具链解压后未找到可执行文件：${goPath}`,
+    );
+  }
+  await ensureExecutableOnPosix(goPath);
+  return { goPath, goRoot, goVersion: chosenVersion };
+}
+
+/**
+ * Acquires repository source code into `<srcDir>` (inside `data/temp`):
+ * uses `git clone --depth 1` when Git is installed, or falls back to downloading
+ * the GitHub source archive when Git is unavailable.
+ */
+async function acquireRepoSourceToTemp(options: {
+  repoUrl: string;
+  branch: string;
+  srcDir: string;
+  tempDir: string;
+  gitPath: string | null;
+  log: (msg: string) => void;
+}): Promise<{ shortSha: string }> {
+  const { repoUrl, branch, srcDir, tempDir, gitPath, log } = options;
+
+  if (gitPath) {
+    log(`Cloning ${repoUrl} (${branch}) into temporary workspace...`);
+    try {
+      await execFileAsync(
+        gitPath,
+        ['clone', '--depth', '1', '--branch', branch, repoUrl, srcDir],
+        {
+          timeout: 240000,
+          windowsHide: true,
+        },
+      );
+      let shortSha = 'dev';
+      try {
+        const { stdout } = await execFileAsync(gitPath, ['rev-parse', '--short', 'HEAD'], {
+          cwd: srcDir,
+          timeout: 10000,
+          windowsHide: true,
+        });
+        shortSha = stdout.trim() || 'dev';
+      } catch {
+        // non-fatal
+      }
+      return { shortSha };
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new AppError(
+        503,
+        ERROR_CODES.GATE_UNAVAILABLE,
+        `拉取源码仓库失败（${repoUrl}）：${detail}`,
+      );
+    }
+  }
+
+  // Fallback without git: download GitHub tarball/zip archive
+  const ghMatch = /github\.com[/:]([^/]+)\/([^/.]+)(?:\.git)?$/i.exec(repoUrl.trim());
+  if (!ghMatch) {
+    throw new AppError(
+      404,
+      ERROR_CODES.BINARY_NOT_FOUND,
+      `未检测到 Git 且仓库地址不支持归档下载（${repoUrl}）。请安装 Git 后重试。`,
+    );
+  }
+
+  const owner = ghMatch[1];
+  const repo = ghMatch[2];
+  const archiveExt = process.platform === 'win32' ? 'zip' : 'tar.gz';
+  const archiveUrl = `https://github.com/${owner}/${repo}/archive/refs/heads/${encodeURIComponent(branch)}.${archiveExt}`;
+  const archivePath = path.join(tempDir, `source.${archiveExt}`);
+  const extractParent = path.join(tempDir, 'src-extract');
+
+  log(`Git not found; downloading source archive ${archiveUrl} into data/temp...`);
+  const res = await fetch(archiveUrl, {
+    headers: { 'User-Agent': 'Gate-Extra-Manager/1.0' },
+    signal: AbortSignal.timeout(180000),
+  });
+  if (!res.ok) {
+    throw new AppError(
+      503,
+      ERROR_CODES.GATE_UNAVAILABLE,
+      `下载源码归档失败（${archiveUrl}）：HTTP ${res.status}`,
+    );
+  }
+
+  await fs.writeFile(archivePath, Buffer.from(await res.arrayBuffer()));
+  await extractArchive(archivePath, extractParent);
+  await fs.unlink(archivePath).catch(() => undefined);
+
+  const entries = await fs.readdir(extractParent, { withFileTypes: true });
+  const topDir = entries.find((e) => e.isDirectory());
+  if (!topDir) {
+    throw new AppError(500, ERROR_CODES.INTERNAL_ERROR, '源码归档解压后未找到代码目录。');
+  }
+  await fs.rename(path.join(extractParent, topDir.name), srcDir);
+  await fs.rm(extractParent, { recursive: true, force: true }).catch(() => undefined);
+  return { shortSha: branch };
+}
+
+/**
+ * Recursively cleans up a temporary build directory (including read-only Go module cache files)
+ * and removes `data/temp` itself if empty.
+ */
+async function cleanupTempBuildDir(
+  tempDir: string,
+  tempRoot: string,
+  goPath: string | null,
+  goEnv: NodeJS.ProcessEnv | null,
+  log: (msg: string) => void,
+): Promise<void> {
+  log(`Cleaning up temporary build environment (${tempDir})...`);
+  if (goPath && goEnv) {
+    // `go clean -modcache` clears read-only 0444 permissions on module cache cleanly on all platforms
+    await execFileAsync(goPath, ['clean', '-modcache'], {
+      env: goEnv,
+      timeout: 30000,
+      windowsHide: true,
+    }).catch(() => undefined);
+  }
+  await fs.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(
+    () => undefined,
+  );
+  // Remove `data/temp` parent directory if now empty
+  try {
+    const remaining = await fs.readdir(tempRoot);
+    if (remaining.length === 0) {
+      await fs.rmdir(tempRoot).catch(() => undefined);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 async function buildGoRepoBinary(options: {
   kernel: ProxyKernelType;
   repoUrl: string;
@@ -488,169 +780,154 @@ async function buildGoRepoBinary(options: {
 }): Promise<InstallBinaryResponse> {
   const log = options.onLog ?? (() => undefined);
   const buildEnv = await detectBuildEnvironment(options.dataDir);
-  if (!buildEnv.goFound || !buildEnv.goPath) {
+
+  if (!buildEnv.goFound && process.env.GATE_MANAGER_DISABLE_TEMP_TOOLCHAIN === '1') {
     throw new AppError(
       404,
       ERROR_CODES.BINARY_NOT_FOUND,
       '未检测到 Go 编译环境，无法从源码编译内核。请安装 Go 1.26+，或使用预编译下载方式。',
     );
   }
-  if (!buildEnv.gitFound || !buildEnv.gitPath) {
-    throw new AppError(
-      404,
-      ERROR_CODES.BINARY_NOT_FOUND,
-      '未检测到 Git，无法拉取源码仓库。请安装 Git，或使用预编译下载方式。',
-    );
-  }
 
-  const srcDir = path.join(options.dataDir, 'src', options.srcSubdir);
-  await fs.mkdir(path.dirname(srcDir), { recursive: true });
+  const tempRoot = path.join(options.dataDir, 'temp');
+  const buildId = `${options.srcSubdir}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  const tempDir = path.join(tempRoot, buildId);
+  const srcDir = path.join(tempDir, 'src');
+  const goBuildCache = path.join(tempDir, 'go-build-cache');
+  const goModCache = path.join(tempDir, 'go-mod-cache');
 
-  const hasGitDir = await fs
-    .stat(path.join(srcDir, '.git'))
-    .then((st) => st.isDirectory())
-    .catch(() => false);
-
-  try {
-    if (hasGitDir) {
-      log(`Updating ${options.kernel} source in ${srcDir} (${options.branch})...`);
-      await execFileAsync(buildEnv.gitPath, ['fetch', '--depth', '1', 'origin', options.branch], {
-        cwd: srcDir,
-        timeout: 180000,
-        windowsHide: true,
-      });
-      await execFileAsync(buildEnv.gitPath, ['reset', '--hard', 'FETCH_HEAD'], {
-        cwd: srcDir,
-        timeout: 30000,
-        windowsHide: true,
-      });
-    } else {
-      await fs.rm(srcDir, { recursive: true, force: true }).catch(() => undefined);
-      log(`Cloning ${options.repoUrl} (${options.branch}) into ${srcDir}...`);
-      await execFileAsync(
-        buildEnv.gitPath,
-        ['clone', '--depth', '1', '--branch', options.branch, options.repoUrl, srcDir],
-        {
-          timeout: 240000,
-          windowsHide: true,
-        },
-      );
-    }
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new AppError(
-      503,
-      ERROR_CODES.GATE_UNAVAILABLE,
-      `拉取 ${options.kernel} 源码失败（${options.repoUrl}）：${detail}`,
-    );
-  }
-
-  let shortSha = 'dev';
-  try {
-    const { stdout } = await execFileAsync(buildEnv.gitPath, ['rev-parse', '--short', 'HEAD'], {
-      cwd: srcDir,
-      timeout: 10000,
-      windowsHide: true,
-    });
-    shortSha = stdout.trim() || 'dev';
-  } catch {
-    // Non-fatal
-  }
-
-  const ext = options.targetOs === 'windows' ? '.exe' : '';
-  await fs.mkdir(options.binDir, { recursive: true });
-  const targetPath = path.join(options.binDir, options.executableName);
-  const tmpPath = `${targetPath}.build.${Date.now()}${ext}`;
-  const versionTag = `${options.versionPrefix}-${shortSha}`;
-  const goBuildCache = path.join(options.dataDir, 'cache', 'go-build');
-  const goModCache = path.join(options.dataDir, 'cache', 'go-mod');
+  await fs.mkdir(tempDir, { recursive: true });
   await fs.mkdir(goBuildCache, { recursive: true });
   await fs.mkdir(goModCache, { recursive: true });
 
-  log(
-    `Compiling ${options.kernel} (${versionTag}) for ${options.targetOs}/${options.targetArch} with ${buildEnv.goVersion || buildEnv.goPath}...`,
-  );
+  let goPath = buildEnv.goPath;
+  let goVersion = buildEnv.goVersion || '';
+  let tempGoRoot: string | null = null;
+  let buildProcessEnv: NodeJS.ProcessEnv | null = null;
+
   try {
-    await execFileAsync(
-      buildEnv.goPath,
-      [
-        'build',
-        '-trimpath',
-        `-ldflags=-s -w -X 'go.minekube.com/gate/pkg/version.Version=${versionTag}'`,
-        '-o',
-        tmpPath,
-        '.',
-      ],
-      {
-        cwd: srcDir,
-        timeout: 600000,
-        windowsHide: true,
-        env: {
-          ...process.env,
-          CGO_ENABLED: '0',
-          GOOS: options.targetOs,
-          GOARCH: options.targetArch,
-          GOCACHE: goBuildCache,
-          GOMODCACHE: goModCache,
+    // 1. Ensure Go toolchain (use host Go if present, otherwise bootstrap temporary Go in data/temp)
+    if (!goPath) {
+      const tempGo = await installTempGoToolchain(tempDir, log);
+      goPath = tempGo.goPath;
+      goVersion = tempGo.goVersion;
+      tempGoRoot = tempGo.goRoot;
+    }
+
+    // 2. Acquire source code into data/temp/<buildId>/src
+    const { shortSha } = await acquireRepoSourceToTemp({
+      repoUrl: options.repoUrl,
+      branch: options.branch,
+      srcDir,
+      tempDir,
+      gitPath: buildEnv.gitPath,
+      log,
+    });
+
+    // 3. Compile for target OS/Arch into data/bin
+    const ext = options.targetOs === 'windows' ? '.exe' : '';
+    await fs.mkdir(options.binDir, { recursive: true });
+    const targetPath = path.join(options.binDir, options.executableName);
+    const tmpPath = `${targetPath}.build.${Date.now()}${ext}`;
+    const versionTag = `${options.versionPrefix}-${shortSha}`;
+
+    const envPathPrefix = tempGoRoot ? `${path.join(tempGoRoot, 'bin')}${path.delimiter}` : '';
+    buildProcessEnv = {
+      ...process.env,
+      ...(tempGoRoot ? { GOROOT: tempGoRoot } : {}),
+      PATH: `${envPathPrefix}${process.env.PATH || process.env.Path || ''}`,
+      CGO_ENABLED: '0',
+      GOOS: options.targetOs,
+      GOARCH: options.targetArch,
+      GOCACHE: goBuildCache,
+      GOMODCACHE: goModCache,
+    };
+
+    log(
+      `Compiling ${options.kernel} (${versionTag}) for ${options.targetOs}/${options.targetArch} with ${goVersion || goPath}...`,
+    );
+    try {
+      await execFileAsync(
+        goPath,
+        [
+          'build',
+          '-trimpath',
+          `-ldflags=-s -w -X 'go.minekube.com/gate/pkg/version.Version=${versionTag}'`,
+          '-o',
+          tmpPath,
+          '.',
+        ],
+        {
+          cwd: srcDir,
+          timeout: 600000,
+          windowsHide: true,
+          env: buildProcessEnv,
         },
-      },
-    );
-  } catch (err) {
-    await fs.unlink(tmpPath).catch(() => undefined);
-    const detail =
-      err && typeof err === 'object' && 'stderr' in err && typeof err.stderr === 'string' && err.stderr.trim()
-        ? err.stderr.trim().slice(-600)
-        : err instanceof Error
-          ? err.message
-          : String(err);
-    throw new AppError(
-      500,
-      ERROR_CODES.INTERNAL_ERROR,
-      `编译 ${options.kernel}（${options.targetOs}/${options.targetArch}）失败：${detail}`,
-    );
-  }
-
-  if (process.platform !== 'win32') {
-    await fs.chmod(tmpPath, 0o755);
-  }
-
-  // Only execute --version probe if built for the current host OS/arch
-  const isHostTarget =
-    options.targetOs === mapNodePlatformToGoOs() && options.targetArch === mapNodeArchToGoArch();
-  let resolvedVersion = versionTag;
-  if (isHostTarget) {
-    const probe = await probeBinaryVersion(tmpPath);
-    if (!probe.ok) {
+      );
+    } catch (err) {
       await fs.unlink(tmpPath).catch(() => undefined);
+      const detail =
+        err &&
+        typeof err === 'object' &&
+        'stderr' in err &&
+        typeof err.stderr === 'string' &&
+        err.stderr.trim()
+          ? err.stderr.trim().slice(-600)
+          : err instanceof Error
+            ? err.message
+            : String(err);
       throw new AppError(
         500,
         ERROR_CODES.INTERNAL_ERROR,
-        `编译产物校验失败（--version 异常）：${probe.error}`,
+        `编译 ${options.kernel}（${options.targetOs}/${options.targetArch}）失败：${detail}`,
       );
     }
-    resolvedVersion = probe.version || versionTag;
-  }
 
-  try {
-    await fs.rename(tmpPath, targetPath);
-  } catch {
-    await fs.copyFile(tmpPath, targetPath);
-    await fs.unlink(tmpPath).catch(() => undefined);
-  }
+    if (process.platform !== 'win32') {
+      await fs.chmod(tmpPath, 0o755);
+    }
 
-  log(
-    `${options.kernel} compiled (${options.targetOs}/${options.targetArch}) -> ${targetPath} (${resolvedVersion})`,
-  );
-  return {
-    installed: true,
-    path: targetPath.replace(/\\/g, '/'),
-    version: resolvedVersion,
-    sha256Verified: false,
-    kernel: options.kernel,
-    method: 'source_build',
-    os: options.targetOs,
-    arch: options.targetArch,
-  };
+    // Only execute --version probe if built for the current host OS/arch
+    const isHostTarget =
+      options.targetOs === mapNodePlatformToGoOs() && options.targetArch === mapNodeArchToGoArch();
+    let resolvedVersion = versionTag;
+    if (isHostTarget) {
+      const probe = await probeBinaryVersion(tmpPath);
+      if (!probe.ok) {
+        await fs.unlink(tmpPath).catch(() => undefined);
+        throw new AppError(
+          500,
+          ERROR_CODES.INTERNAL_ERROR,
+          `编译产物校验失败（--version 异常）：${probe.error}`,
+        );
+      }
+      resolvedVersion = probe.version || versionTag;
+    }
+
+    try {
+      await fs.rename(tmpPath, targetPath);
+    } catch {
+      await fs.copyFile(tmpPath, targetPath);
+      await fs.unlink(tmpPath).catch(() => undefined);
+    }
+
+    log(
+      `${options.kernel} compiled (${options.targetOs}/${options.targetArch}) -> ${targetPath} (${resolvedVersion})`,
+    );
+    return {
+      installed: true,
+      path: targetPath.replace(/\\/g, '/'),
+      version: resolvedVersion,
+      sha256Verified: false,
+      kernel: options.kernel,
+      method: 'source_build',
+      os: options.targetOs,
+      arch: options.targetArch,
+    };
+  } finally {
+    // Always remove temporary workspace (source code, temporary Go toolchain, build/mod caches)
+    await cleanupTempBuildDir(tempDir, tempRoot, goPath, buildProcessEnv, log);
+  }
 }
 
 /**

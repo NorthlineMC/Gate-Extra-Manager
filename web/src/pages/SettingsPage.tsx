@@ -1886,8 +1886,8 @@ export const SettingsPage: React.FC = () => {
                     hint={
                       kernelInventory
                         ? locale === 'zh-CN'
-                          ? `当前系统环境：${kernelInventory.buildEnv.os}/${kernelInventory.buildEnv.arch} · Go ${kernelInventory.buildEnv.goFound ? kernelInventory.buildEnv.goVersion || '已就绪' : '未安装'} · Git ${kernelInventory.buildEnv.gitFound ? '已就绪' : '未安装'}`
-                          : `Host env: ${kernelInventory.buildEnv.os}/${kernelInventory.buildEnv.arch} · Go ${kernelInventory.buildEnv.goFound ? kernelInventory.buildEnv.goVersion || 'ready' : 'missing'} · Git ${kernelInventory.buildEnv.gitFound ? 'ready' : 'missing'}`
+                          ? `当前系统：${kernelInventory.buildEnv.os}/${kernelInventory.buildEnv.arch} · Go ${kernelInventory.buildEnv.goFound ? kernelInventory.buildEnv.goVersion || '已就绪' : '未安装（编译时自动在 data/temp 创建临时环境并在完成后清理）'} · Git ${kernelInventory.buildEnv.gitFound ? '已就绪' : '未安装（自动下载源码归档）'}`
+                          : `Host: ${kernelInventory.buildEnv.os}/${kernelInventory.buildEnv.arch} · Go ${kernelInventory.buildEnv.goFound ? kernelInventory.buildEnv.goVersion || 'ready' : 'not installed (auto temp env in data/temp, cleaned after build)'} · Git ${kernelInventory.buildEnv.gitFound ? 'ready' : 'not installed (uses source archive)'}`
                         : t('settings.mgr.installDirNote')
                     }
                   >
@@ -2047,8 +2047,8 @@ export const SettingsPage: React.FC = () => {
                           />
                           <span>
                             {locale === 'zh-CN'
-                              ? '官方 Gate 也按当前系统环境（GOOS/GOARCH）从源码编译（需本机 Go + Git）'
-                              : 'Also compile Official Gate from source for host GOOS/GOARCH (requires Go + Git)'}
+                              ? '官方 Gate 也按当前系统环境（GOOS/GOARCH）从源码编译（无 Go 时自动在 data/temp 创建临时环境并清理）'
+                              : 'Also compile Official Gate from source for host GOOS/GOARCH (auto temp Go env in data/temp if missing)'}
                           </span>
                         </label>
                       )}
