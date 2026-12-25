@@ -14,6 +14,8 @@ export const enUS: Record<TranslationKey, string> = {
   'nav.groupOps': 'Operations',
   'nav.overview': 'Overview',
   'nav.listeners': 'Forwarding',
+  'nav.insights': 'Insights',
+  'nav.nodes': 'Nodes',
   'nav.routing': 'Advanced Routing',
   'nav.players': 'Players',
   'nav.motd': 'Server List',
@@ -443,6 +445,7 @@ export const enUS: Record<TranslationKey, string> = {
   'routing.strategy.round-robin': 'Round-Robin',
   'routing.strategy.least-connections': 'Least Connections',
   'routing.strategy.lowest-latency': 'Lowest Latency',
+  'routing.strategy.weighted': 'Weighted',
   'routing.cachePingTTL': 'Ping Cache TTL',
   'routing.disablePingCache': 'Disable ping cache (-1s)',
   'routing.proxyProtocol': 'Send PROXY Protocol to backend',
@@ -794,4 +797,18 @@ export const enUS: Record<TranslationKey, string> = {
   'settings.mgr.probeInterval': 'Health Probe Interval (s)',
   'settings.mgr.maxBackups': 'Max Retained Backups',
   'settings.mgr.apiTokenEnabled': 'Require Static Panel API Token',
+  'settings.tab.audit': 'Security & Audit',
+
+  // Network Insights
+  'insights.title': 'Network Insights',
+  'insights.subtitle': 'Live throughput, connection telemetry, backend health, and diagnostics',
+  'insights.timeRange': 'Time range',
+  'insights.tab.overview': 'Overview & Trends',
+  'insights.tab.connections': 'Active Connections',
+  'insights.tab.doctor': 'Doctor & Benchmark',
+
+  // Multi-Node Management
+  'nodes.title': 'Nodes',
+  'nodes.subtitle': 'Manage local and remote Gate Extra nodes',
+  'nodes.addRemote': 'Add Remote Node',
 };

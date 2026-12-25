@@ -2,11 +2,18 @@ import { z } from 'zod';
 import {
   DEFAULT_GATE_API_BIND,
   FORWARDING_MODES,
+  HEALTH_CHECK_MODES,
+  INSIGHTS_RANGES,
+  IP_FAMILIES,
   LISTENER_ENGINES,
   LITE_STRATEGIES,
   LOG_LEVELS,
+  NODE_KINDS,
+  OUTBOUND_STRATEGIES,
+  OUTBOUND_TYPES,
   PORT_ROLES,
   PROXY_LINE_MODES,
+  PROXY_PROTOCOL_MODES,
   RUNTIME_MODES,
   SETUP_INSTALL_GATE_MODES,
 } from './constants.js';
@@ -576,6 +583,99 @@ export const gateHealthServiceConfigSchema = z
   })
   .strict();
 
+export const gateExtraOutboundConfigSchema = z
+  .object({
+    name: z.string().min(1),
+    type: z.enum(OUTBOUND_TYPES),
+    address: z.string().optional(),
+    username: z.string().optional(),
+    password: z.string().optional(),
+    bindAddress: z.string().optional(),
+    bindInterface: z.string().optional(),
+    ipFamily: z.enum(IP_FAMILIES).optional(),
+    dialTimeout: z.union([z.string(), z.number()]).optional(),
+    priority: z.number().int().optional(),
+  })
+  .strict();
+
+export const gateExtraHealthCheckConfigSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    mode: z.enum(HEALTH_CHECK_MODES).optional(),
+    interval: z.union([z.string(), z.number()]).optional(),
+    timeout: z.union([z.string(), z.number()]).optional(),
+    unhealthyThreshold: z.number().int().min(1).optional(),
+    healthyThreshold: z.number().int().min(1).optional(),
+  })
+  .strict();
+
+export const gateExtraMaintenanceConfigSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    motd: z.string().optional(),
+    versionName: z.string().optional(),
+    favicon: z.string().optional(),
+    disconnectMessage: z.string().optional(),
+  })
+  .strict();
+
+export const gateExtraStatusOverrideConfigSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    motd: z.string().optional(),
+    versionName: z.string().optional(),
+    protocol: z.number().int().optional(),
+    maxPlayers: z.number().int().min(0).optional(),
+    onlinePlayers: z.number().int().min(0).optional(),
+    favicon: z.string().optional(),
+  })
+  .strict();
+
+export const gateExtraRateLimitRuleSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    ratePerSec: z.number().min(0).optional(),
+    burst: z.number().int().min(0).optional(),
+  })
+  .strict();
+
+export const gateExtraAnomalyDetectionSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    burstThresholdPerSec: z.number().min(0).optional(),
+    handshakeFailThreshold: z.number().int().min(0).optional(),
+    autoBanDuration: z.union([z.string(), z.number()]).optional(),
+  })
+  .strict();
+
+export const gateExtraLoopProtectionSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    maxHops: z.number().int().min(1).optional(),
+  })
+  .strict();
+
+export const gateExtraSecurityConfigSchema = z
+  .object({
+    allowList: z.array(z.string()).optional(),
+    denyList: z.array(z.string()).optional(),
+    maxConnectionsPerIP: z.number().int().min(0).optional(),
+    newConnRateLimit: gateExtraRateLimitRuleSchema.optional(),
+    slpRateLimit: gateExtraRateLimitRuleSchema.optional(),
+    handshakeTimeout: z.union([z.string(), z.number()]).optional(),
+    anomalyDetection: gateExtraAnomalyDetectionSchema.optional(),
+    loopProtection: gateExtraLoopProtectionSchema.optional(),
+  })
+  .strict();
+
+export const gateExtraApiAuthConfigSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    token: z.string().optional(),
+    allowLoopbackWithoutAuth: z.boolean().optional(),
+  })
+  .strict();
+
 export const gateExtraListenerConfigSchema = z
   .object({
     id: z.string().min(1),
@@ -584,19 +684,37 @@ export const gateExtraListenerConfigSchema = z
     listen: z.string(),
     hosts: z.union([z.string(), z.array(z.string())]).optional(),
     backend: z.union([z.string(), z.array(z.string())]),
+    backupBackends: z.array(z.string()).optional(),
+    weights: z.array(z.number().int().min(1)).optional(),
     strategy: z.union([z.enum(LITE_STRATEGIES), z.literal('')]).optional(),
     proxyProtocol: z.boolean().optional(),
+    proxyProtocolMode: z.enum(PROXY_PROTOCOL_MODES).optional(),
     tcpShieldRealIP: z.boolean().optional(),
     modifyVirtualHost: z.boolean().optional(),
     hypixelOptimization: z.boolean().optional(),
+    preserveHandshakeSuffix: z.boolean().optional(),
     cachePingTTL: z.union([z.string(), z.number()]).optional(),
     fallback: gateLiteFallbackSchema.nullable().optional(),
+    outbound: z.string().optional(),
+    outbounds: z.array(z.string()).optional(),
+    outboundStrategy: z.enum(OUTBOUND_STRATEGIES).optional(),
+    resolveSRV: z.boolean().optional(),
+    dnsTTL: z.union([z.string(), z.number()]).optional(),
+    healthCheck: gateExtraHealthCheckConfigSchema.nullable().optional(),
+    maintenance: gateExtraMaintenanceConfigSchema.nullable().optional(),
+    statusOverride: gateExtraStatusOverrideConfigSchema.nullable().optional(),
   })
   .strict();
 
 export const gateExtraConfigSchema = z
   .object({
     listeners: z.array(gateExtraListenerConfigSchema).optional(),
+    outbounds: z.array(gateExtraOutboundConfigSchema).optional(),
+    healthCheck: gateExtraHealthCheckConfigSchema.optional(),
+    maintenance: gateExtraMaintenanceConfigSchema.optional(),
+    drainTimeout: z.union([z.string(), z.number()]).optional(),
+    security: gateExtraSecurityConfigSchema.optional(),
+    apiAuth: gateExtraApiAuthConfigSchema.optional(),
   })
   .strict();
 
@@ -907,9 +1025,11 @@ const proxyLineBaseObjectSchema = z.object({
     .max(65535, 'Target port must be between 1 and 65535'),
   strategy: z.union([z.enum(LITE_STRATEGIES), z.literal('')]).optional(),
   proxyProtocol: z.boolean().optional(),
+  proxyProtocolMode: z.enum(PROXY_PROTOCOL_MODES).optional(),
   tcpShieldRealIP: z.boolean().optional(),
   modifyVirtualHost: z.boolean().optional(),
   hypixelOptimization: z.boolean().optional(),
+  preserveHandshakeSuffix: z.boolean().optional(),
   cachePingTTL: z
     .string()
     .trim()
@@ -919,6 +1039,20 @@ const proxyLineBaseObjectSchema = z.object({
     )
     .optional(),
   fallback: gateLiteFallbackSchema.nullable().optional(),
+  outbound: z.string().trim().optional(),
+  outbounds: z.array(z.string().trim().min(1)).optional(),
+  outboundStrategy: z.enum(OUTBOUND_STRATEGIES).optional(),
+  resolveSRV: z.boolean().optional(),
+  dnsTTL: z
+    .string()
+    .trim()
+    .refine((val) => val === '' || parseGoDurationMs(val) !== null, 'dnsTTL must be a valid Go duration')
+    .optional(),
+  backupBackends: z.array(z.string().trim().min(1)).optional(),
+  weights: z.array(z.number().int().min(1)).optional(),
+  healthCheck: gateExtraHealthCheckConfigSchema.nullable().optional(),
+  maintenance: gateExtraMaintenanceConfigSchema.nullable().optional(),
+  statusOverride: gateExtraStatusOverrideConfigSchema.nullable().optional(),
 });
 
 export const proxyLineInputSchema = proxyLineBaseObjectSchema.superRefine((data, ctx) => {
@@ -1040,3 +1174,37 @@ export const networkDiagnosticRequestSchema = z.object({
   hypixelOptimization: z.boolean().optional().default(false),
   samples: z.number().int().min(1).max(6).optional().default(4),
 });
+
+export const routeBenchmarkRequestSchema = z.object({
+  target: z.string().trim().min(1, 'Target address is required'),
+  outbounds: z.array(z.string().trim().min(1)).optional(),
+  samples: z.number().int().min(1).max(10).optional().default(3),
+  virtualHost: z.string().trim().optional(),
+  resolveSRV: z.boolean().optional().default(false),
+});
+
+export const drainUpdateRequestSchema = z.object({
+  draining: z.boolean(),
+  timeoutSeconds: z.number().int().min(1).max(3600).optional(),
+  reason: z.string().max(200).optional(),
+});
+
+export const insightsRangeSchema = z.enum(INSIGHTS_RANGES);
+
+export const nodeConfigInputSchema = z.object({
+  name: z.string().trim().min(1, 'Node name is required').max(100),
+  kind: z.enum(NODE_KINDS).default('remote'),
+  apiUrl: z
+    .string()
+    .trim()
+    .min(1, 'API URL is required')
+    .refine(
+      (v) => /^https?:\/\/.+/.test(v) || isValidHostPort(v),
+      'apiUrl must be an http(s):// URL or host:port',
+    ),
+  authToken: z.string().optional(),
+  tags: z.array(z.string().trim().min(1).max(32)).max(16).optional().default([]),
+  enabled: z.boolean().optional().default(true),
+});
+
+export const nodeUpdateInputSchema = nodeConfigInputSchema.partial();

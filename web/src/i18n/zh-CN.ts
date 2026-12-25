@@ -12,6 +12,8 @@ export const zhCN = {
   'nav.groupOps': '系统运维',
   'nav.overview': '概览',
   'nav.listeners': '转发管理',
+  'nav.insights': '网络监控',
+  'nav.nodes': '节点管理',
   'nav.routing': '高级路由',
   'nav.players': '在线玩家',
   'nav.motd': '外观预览',
@@ -441,6 +443,7 @@ export const zhCN = {
   'routing.strategy.round-robin': '轮询',
   'routing.strategy.least-connections': '最少连接',
   'routing.strategy.lowest-latency': '最低延迟',
+  'routing.strategy.weighted': '按权重分配',
   'routing.cachePingTTL': '状态缓存时长',
   'routing.disablePingCache': '禁用状态缓存 (-1s)',
   'routing.proxyProtocol': '向后端发送 PROXY Protocol',
@@ -792,6 +795,20 @@ export const zhCN = {
   'settings.mgr.probeInterval': '探活周期 (秒)',
   'settings.mgr.maxBackups': '最大备份数量',
   'settings.mgr.apiTokenEnabled': '启用面板静态 API 令牌',
+  'settings.tab.audit': '安全与审计',
+
+  // Network Insights
+  'insights.title': '网络监控',
+  'insights.subtitle': '实时吞吐、连接质量、后端健康与路由诊断',
+  'insights.timeRange': '时间范围',
+  'insights.tab.overview': '概览与趋势',
+  'insights.tab.connections': '活跃连接与断开',
+  'insights.tab.doctor': '网络医生与测速',
+
+  // Multi-Node Management
+  'nodes.title': '节点管理',
+  'nodes.subtitle': '管理本地与远程 Gate Extra 节点连接状态',
+  'nodes.addRemote': '添加远程节点',
 } as const;
 
 export type TranslationKey = keyof typeof zhCN;

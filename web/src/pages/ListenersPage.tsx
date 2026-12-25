@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Edit3,
   Plus,
   RefreshCw,
@@ -8,17 +10,25 @@ import {
   X,
 } from 'lucide-react';
 import {
+  HEALTH_CHECK_MODES,
+  LITE_STRATEGIES,
+  OUTBOUND_STRATEGIES,
   PORT_ROLES,
+  PROXY_PROTOCOL_MODES,
+  type HealthCheckMode,
   type ListenerSaveResponse,
   type ListenersState,
   type ListenerValidationResult,
+  type LiteStrategy,
   type NetworkDiagnosticReport,
+  type OutboundSelectionStrategy,
   type PortConflictIssue,
   type PortRole,
   type PortSummaryItem,
   type ProxyLine,
   type ProxyLineInput,
   type ProxyLineMode,
+  type ProxyProtocolMode,
 } from '@gate-manager/shared';
 import { ApiClientError } from '../lib/api';
 import { listenersApi } from '../lib/listeners-api';
@@ -40,6 +50,7 @@ import {
   Panel,
   PanelHeader,
   PingBars,
+  Select,
   Skeleton,
   StatusDot,
   Switch,
@@ -65,11 +76,41 @@ interface LineDraft {
   domainInput: string;
   targetHost: string;
   targetPort: string;
+  // Outbound & Routing
+  strategy: LiteStrategy | '';
+  outbound: string;
+  outboundsText: string;
+  outboundStrategy: OutboundSelectionStrategy | '';
+  resolveSRV: boolean;
+  dnsTTL: string;
+  // High Availability
+  backupBackendsText: string;
+  weightsText: string;
+  hcEnabled: boolean;
+  hcMode: HealthCheckMode;
+  hcInterval: string;
+  hcTimeout: string;
+  hcUnhealthyThreshold: string;
+  hcHealthyThreshold: string;
+  maintEnabled: boolean;
+  maintMotd: string;
+  maintVersionName: string;
+  maintDisconnectMessage: string;
+  // Protocol Enhancements
   proxyProtocol: boolean;
+  proxyProtocolMode: ProxyProtocolMode;
   tcpShieldRealIP: boolean;
   modifyVirtualHost: boolean;
   hypixelOptimization: boolean;
+  preserveHandshakeSuffix: boolean;
   cachePingTTL: string;
+  statusOverrideEnabled: boolean;
+  statusOverrideMotd: string;
+  statusOverrideVersionName: string;
+  statusOverrideProtocol: string;
+  statusOverrideOnlinePlayers: string;
+  statusOverrideMaxPlayers: string;
+  statusOverrideFavicon: string;
   fallbackEnabled: boolean;
   fallbackMotd: string;
   fallbackVersionName: string;
@@ -87,16 +128,45 @@ function createDraft(line?: ProxyLine | null): LineDraft {
       domainInput: '',
       targetHost: '127.0.0.1',
       targetPort: '25571',
+      strategy: '',
+      outbound: '',
+      outboundsText: '',
+      outboundStrategy: '',
+      resolveSRV: false,
+      dnsTTL: '',
+      backupBackendsText: '',
+      weightsText: '',
+      hcEnabled: false,
+      hcMode: 'tcp',
+      hcInterval: '10s',
+      hcTimeout: '3s',
+      hcUnhealthyThreshold: '3',
+      hcHealthyThreshold: '2',
+      maintEnabled: false,
+      maintMotd: '',
+      maintVersionName: '',
+      maintDisconnectMessage: '',
       proxyProtocol: false,
+      proxyProtocolMode: 'off',
       tcpShieldRealIP: false,
       modifyVirtualHost: false,
       hypixelOptimization: false,
+      preserveHandshakeSuffix: true,
       cachePingTTL: '10s',
+      statusOverrideEnabled: false,
+      statusOverrideMotd: '',
+      statusOverrideVersionName: '',
+      statusOverrideProtocol: '',
+      statusOverrideOnlinePlayers: '',
+      statusOverrideMaxPlayers: '',
+      statusOverrideFavicon: '',
       fallbackEnabled: false,
       fallbackMotd: '§c服务器暂时离线\n§7请稍后重试',
       fallbackVersionName: 'Offline',
     };
   }
+  const resolvedPpMode: ProxyProtocolMode =
+    line.proxyProtocolMode ?? (line.proxyProtocol ? 'send' : 'off');
   return {
     name: line.name,
     enabled: line.enabled,
@@ -107,15 +177,60 @@ function createDraft(line?: ProxyLine | null): LineDraft {
     domainInput: '',
     targetHost: line.targetHost,
     targetPort: String(line.targetPort),
-    proxyProtocol: Boolean(line.proxyProtocol),
+    strategy: line.strategy ?? '',
+    outbound: line.outbound ?? '',
+    outboundsText: (line.outbounds ?? []).join(', '),
+    outboundStrategy: line.outboundStrategy ?? '',
+    resolveSRV: Boolean(line.resolveSRV),
+    dnsTTL: line.dnsTTL ? String(line.dnsTTL) : '',
+    backupBackendsText: (line.backupBackends ?? []).join(', '),
+    weightsText: (line.weights ?? []).join(', '),
+    hcEnabled: Boolean(line.healthCheck?.enabled),
+    hcMode: line.healthCheck?.mode ?? 'tcp',
+    hcInterval: line.healthCheck?.interval ? String(line.healthCheck.interval) : '10s',
+    hcTimeout: line.healthCheck?.timeout ? String(line.healthCheck.timeout) : '3s',
+    hcUnhealthyThreshold:
+      line.healthCheck?.unhealthyThreshold !== undefined
+        ? String(line.healthCheck.unhealthyThreshold)
+        : '3',
+    hcHealthyThreshold:
+      line.healthCheck?.healthyThreshold !== undefined
+        ? String(line.healthCheck.healthyThreshold)
+        : '2',
+    maintEnabled: Boolean(line.maintenance?.enabled),
+    maintMotd: line.maintenance?.motd ?? '',
+    maintVersionName: line.maintenance?.versionName ?? '',
+    maintDisconnectMessage: line.maintenance?.disconnectMessage ?? '',
+    proxyProtocol: resolvedPpMode === 'send' || resolvedPpMode === 'both',
+    proxyProtocolMode: resolvedPpMode,
     tcpShieldRealIP: Boolean(line.tcpShieldRealIP),
     modifyVirtualHost: Boolean(line.modifyVirtualHost),
     hypixelOptimization: Boolean(line.hypixelOptimization),
+    preserveHandshakeSuffix: line.preserveHandshakeSuffix !== false,
     cachePingTTL: line.cachePingTTL ?? '10s',
+    statusOverrideEnabled: Boolean(line.statusOverride?.enabled),
+    statusOverrideMotd: line.statusOverride?.motd ?? '',
+    statusOverrideVersionName: line.statusOverride?.versionName ?? '',
+    statusOverrideProtocol:
+      line.statusOverride?.protocol !== undefined ? String(line.statusOverride.protocol) : '',
+    statusOverrideOnlinePlayers:
+      line.statusOverride?.onlinePlayers !== undefined
+        ? String(line.statusOverride.onlinePlayers)
+        : '',
+    statusOverrideMaxPlayers:
+      line.statusOverride?.maxPlayers !== undefined ? String(line.statusOverride.maxPlayers) : '',
+    statusOverrideFavicon: line.statusOverride?.favicon ?? '',
     fallbackEnabled: Boolean(line.fallback),
     fallbackMotd: line.fallback?.motd ?? '§c服务器暂时离线\n§7请稍后重试',
     fallbackVersionName: line.fallback?.version?.name ?? 'Offline',
   };
+}
+
+function splitCsvList(raw: string): string[] {
+  return raw
+    .split(/[\n,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 
 function draftToLineInput(draft: LineDraft, id?: string): ProxyLineInput {
@@ -127,6 +242,23 @@ function draftToLineInput(draft: LineDraft, id?: string): ProxyLineInput {
   const normalizedHosts =
     hostsSet.length > 0 ? hostsSet : draft.mode === 'multi_port' ? ['*'] : [];
 
+  const outbounds = splitCsvList(draft.outboundsText);
+  const backupBackends = splitCsvList(draft.backupBackendsText);
+  const weights = splitCsvList(draft.weightsText)
+    .map((v) => Number(v))
+    .filter((n) => Number.isInteger(n) && n >= 1);
+
+  const effectivePpMode: ProxyProtocolMode = draft.hypixelOptimization
+    ? 'off'
+    : draft.proxyProtocolMode;
+
+  const parseOptInt = (v: string): number | undefined => {
+    const trimmed = v.trim();
+    if (!trimmed) return undefined;
+    const n = Number(trimmed);
+    return Number.isInteger(n) ? n : undefined;
+  };
+
   return {
     ...(id ? { id } : {}),
     name: draft.name.trim(),
@@ -137,11 +269,50 @@ function draftToLineInput(draft: LineDraft, id?: string): ProxyLineInput {
     hosts: normalizedHosts,
     targetHost: draft.targetHost.trim(),
     targetPort: Number(draft.targetPort),
-    proxyProtocol: draft.hypixelOptimization ? false : draft.proxyProtocol,
+    strategy: draft.strategy || undefined,
+    outbound: draft.outbound.trim() || undefined,
+    outbounds: outbounds.length > 0 ? outbounds : undefined,
+    outboundStrategy: draft.outboundStrategy || undefined,
+    resolveSRV: draft.resolveSRV || undefined,
+    dnsTTL: draft.dnsTTL.trim() || undefined,
+    backupBackends: backupBackends.length > 0 ? backupBackends : undefined,
+    weights: weights.length > 0 ? weights : undefined,
+    healthCheck: draft.hcEnabled
+      ? {
+          enabled: true,
+          mode: draft.hcMode,
+          interval: draft.hcInterval.trim() || '10s',
+          timeout: draft.hcTimeout.trim() || '3s',
+          unhealthyThreshold: parseOptInt(draft.hcUnhealthyThreshold) ?? 3,
+          healthyThreshold: parseOptInt(draft.hcHealthyThreshold) ?? 2,
+        }
+      : null,
+    maintenance: draft.maintEnabled
+      ? {
+          enabled: true,
+          motd: draft.maintMotd || undefined,
+          versionName: draft.maintVersionName.trim() || undefined,
+          disconnectMessage: draft.maintDisconnectMessage.trim() || undefined,
+        }
+      : null,
+    proxyProtocol: effectivePpMode === 'send' || effectivePpMode === 'both',
+    proxyProtocolMode: effectivePpMode,
     tcpShieldRealIP: draft.hypixelOptimization ? false : draft.tcpShieldRealIP,
     modifyVirtualHost: draft.hypixelOptimization ? true : draft.modifyVirtualHost,
     hypixelOptimization: draft.hypixelOptimization,
+    preserveHandshakeSuffix: draft.preserveHandshakeSuffix,
     cachePingTTL: draft.cachePingTTL.trim() || '10s',
+    statusOverride: draft.statusOverrideEnabled
+      ? {
+          enabled: true,
+          motd: draft.statusOverrideMotd || undefined,
+          versionName: draft.statusOverrideVersionName.trim() || undefined,
+          protocol: parseOptInt(draft.statusOverrideProtocol),
+          onlinePlayers: parseOptInt(draft.statusOverrideOnlinePlayers),
+          maxPlayers: parseOptInt(draft.statusOverrideMaxPlayers),
+          favicon: draft.statusOverrideFavicon.trim() || undefined,
+        }
+      : null,
     fallback: draft.fallbackEnabled
       ? {
           motd: draft.fallbackMotd,
@@ -285,6 +456,9 @@ export function ListenersPage({ initialTab = 'forwarding' }: { initialTab?: 'for
   const [draftValidation, setDraftValidation] = useState<ListenerValidationResult | null>(null);
   const [validatingDraft, setValidatingDraft] = useState(false);
   const [savingLine, setSavingLine] = useState(false);
+  const [advOutboundOpen, setAdvOutboundOpen] = useState(false);
+  const [advHaOpen, setAdvHaOpen] = useState(false);
+  const [advProtoOpen, setAdvProtoOpen] = useState(false);
 
   // Delete confirmation
   const [deleteTarget, setDeleteTarget] = useState<ProxyLine | null>(null);
@@ -436,6 +610,9 @@ export function ListenersPage({ initialTab = 'forwarding' }: { initialTab?: 'for
     setEditingLine(null);
     setDraft(createDraft(null));
     setDraftValidation(null);
+    setAdvOutboundOpen(false);
+    setAdvHaOpen(false);
+    setAdvProtoOpen(false);
     setModalOpen(true);
   };
 
@@ -443,6 +620,9 @@ export function ListenersPage({ initialTab = 'forwarding' }: { initialTab?: 'for
     setEditingLine(line);
     setDraft(createDraft(line));
     setDraftValidation(null);
+    setAdvOutboundOpen(false);
+    setAdvHaOpen(false);
+    setAdvProtoOpen(false);
     setModalOpen(true);
   };
 
@@ -1344,101 +1524,550 @@ export function ListenersPage({ initialTab = 'forwarding' }: { initialTab?: 'for
             </FormRow>
           </div>
 
-          {/* Advanced Protocol Options */}
-          <div className="space-y-3 border-t border-[var(--border-muted)] pt-3">
-            <div className="text-[12px] font-medium text-[var(--text-secondary)]">
-              {t('listeners.field.advanced')}
-            </div>
+          {/* Collapsible Advanced 1: Outbound & Routing */}
+          <div className="border-t border-[var(--border-muted)] pt-3">
+            <button
+              type="button"
+              onClick={() => setAdvOutboundOpen((v) => !v)}
+              className="flex w-full items-center justify-between text-left text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                {advOutboundOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+                {isZh
+                  ? '高级：出口与路由策略（Outbound / SRV / 负载均衡）'
+                  : 'Advanced: Outbound & Routing (Outbound / SRV / Strategy)'}
+              </span>
+              {(draft.outbound || draft.outboundsText || draft.resolveSRV || draft.strategy) && (
+                <Badge variant="accent" mono>
+                  {isZh ? '已配置' : 'Active'}
+                </Badge>
+              )}
+            </button>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Switch
-                checked={draft.hypixelOptimization}
-                onChange={(v) =>
-                  setDraft((d) => ({
-                    ...d,
-                    hypixelOptimization: v,
-                    ...(v
-                      ? {
-                          modifyVirtualHost: true,
-                          proxyProtocol: false,
-                          tcpShieldRealIP: false,
-                        }
-                      : {}),
-                  }))
-                }
-                label={isZh ? 'Hypixel 优化 (重写握手与 SRV)' : 'Hypixel Optimization (Handshake + SRV)'}
-              />
-              <Switch
-                checked={draft.hypixelOptimization ? false : draft.proxyProtocol}
-                disabled={draft.hypixelOptimization}
-                onChange={(v) => setDraft((d) => ({ ...d, proxyProtocol: v }))}
-                label={t('listeners.field.proxyProtocol')}
-              />
-              <Switch
-                checked={draft.hypixelOptimization ? false : draft.tcpShieldRealIP}
-                disabled={draft.hypixelOptimization}
-                onChange={(v) => setDraft((d) => ({ ...d, tcpShieldRealIP: v }))}
-                label={t('listeners.field.tcpShield')}
-              />
-              <Switch
-                checked={draft.hypixelOptimization ? true : draft.modifyVirtualHost}
-                disabled={draft.hypixelOptimization}
-                onChange={(v) => setDraft((d) => ({ ...d, modifyVirtualHost: v }))}
-                label={t('listeners.field.modifyVirtualHost')}
-              />
-              <FormRow
-                layout="left"
-                labelWidth="sm"
-                label={t('listeners.field.cachePingTTL')}
-                error={getFieldError(['cachePingTTL'])}
-              >
-                <Input
-                  mono
-                  inputSize="sm"
-                  value={draft.cachePingTTL}
-                  onChange={(e) => setDraft((d) => ({ ...d, cachePingTTL: e.target.value }))}
-                  placeholder="10s"
+            {advOutboundOpen && (
+              <div className="mt-2.5 space-y-3 rounded-[6px] border border-[var(--border-muted)] bg-[var(--bg-subtle)] p-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <FormRow
+                    layout="top"
+                    label={isZh ? '默认出口名称 (Outbound)' : 'Default Outbound'}
+                    hint={isZh ? '留空直连 (direct)' : 'Leave blank for direct'}
+                  >
+                    <Input
+                      mono
+                      inputSize="sm"
+                      value={draft.outbound}
+                      onChange={(e) => setDraft((d) => ({ ...d, outbound: e.target.value }))}
+                      placeholder="direct"
+                    />
+                  </FormRow>
+                  <FormRow
+                    layout="top"
+                    label={isZh ? '多出口选择策略' : 'Outbound Strategy'}
+                  >
+                    <Select
+                      inputSize="sm"
+                      value={draft.outboundStrategy}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          outboundStrategy: e.target.value as OutboundSelectionStrategy | '',
+                        }))
+                      }
+                      options={[
+                        { value: '', label: isZh ? '默认 (sequential)' : 'Default (sequential)' },
+                        ...OUTBOUND_STRATEGIES.map((s) => ({ value: s, label: s })),
+                      ]}
+                    />
+                  </FormRow>
+                </div>
+
+                <FormRow
+                  layout="top"
+                  label={isZh ? '候选出口列表（逗号分隔）' : 'Candidate Outbounds (comma-separated)'}
+                  hint={
+                    isZh
+                      ? '填写 extra.outbounds 中定义的名称，仅影响新连接'
+                      : 'Named entries from extra.outbounds; applies to new connections only'
+                  }
+                >
+                  <Input
+                    mono
+                    inputSize="sm"
+                    value={draft.outboundsText}
+                    onChange={(e) => setDraft((d) => ({ ...d, outboundsText: e.target.value }))}
+                    placeholder="direct, hk-socks5, jp-http"
+                  />
+                </FormRow>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <FormRow layout="top" label={isZh ? '后端负载均衡策略' : 'Backend Strategy'}>
+                    <Select
+                      inputSize="sm"
+                      value={draft.strategy}
+                      onChange={(e) =>
+                        setDraft((d) => ({ ...d, strategy: e.target.value as LiteStrategy | '' }))
+                      }
+                      options={[
+                        { value: '', label: isZh ? '默认 (sequential)' : 'Default (sequential)' },
+                        ...LITE_STRATEGIES.map((s) => ({ value: s, label: s })),
+                      ]}
+                    />
+                  </FormRow>
+                  <FormRow layout="top" label={isZh ? 'DNS 缓存时间 (dnsTTL)' : 'DNS Cache TTL'}>
+                    <Input
+                      mono
+                      inputSize="sm"
+                      value={draft.dnsTTL}
+                      onChange={(e) => setDraft((d) => ({ ...d, dnsTTL: e.target.value }))}
+                      placeholder="30s"
+                    />
+                  </FormRow>
+                </div>
+
+                <Switch
+                  checked={draft.resolveSRV}
+                  onChange={(v) => setDraft((d) => ({ ...d, resolveSRV: v }))}
+                  label={isZh ? '动态解析 Minecraft SRV 记录 (resolveSRV)' : 'Resolve Minecraft SRV Records'}
                 />
-              </FormRow>
-            </div>
+              </div>
+            )}
           </div>
 
-          {/* Optional Fallback MOTD */}
-          <div className="space-y-3 border-t border-[var(--border-muted)] pt-3">
-            <Switch
-              checked={draft.fallbackEnabled}
-              onChange={(v) => setDraft((d) => ({ ...d, fallbackEnabled: v }))}
-              label={t('listeners.field.fallbackEnable')}
-            />
+          {/* Collapsible Advanced 2: High Availability */}
+          <div className="border-t border-[var(--border-muted)] pt-3">
+            <button
+              type="button"
+              onClick={() => setAdvHaOpen((v) => !v)}
+              className="flex w-full items-center justify-between text-left text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                {advHaOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+                {isZh
+                  ? '高级：高可用与故障转移（备用后端 / 权重 / 健康检查 / 维护模式）'
+                  : 'Advanced: High Availability (Backups / Weights / Health Check / Maintenance)'}
+              </span>
+              {(draft.backupBackendsText || draft.weightsText || draft.hcEnabled || draft.maintEnabled) && (
+                <Badge variant="accent" mono>
+                  {isZh ? '已配置' : 'Active'}
+                </Badge>
+              )}
+            </button>
 
-            {draft.fallbackEnabled && (
-              <div className="space-y-3 border-t border-[var(--border-muted)] pt-3">
-                <FormRow layout="top" label={t('listeners.field.fallbackMotd')}>
-                  <Textarea
-                    mono
-                    rows={2}
-                    value={draft.fallbackMotd}
-                    onChange={(e) =>
-                      setDraft((d) => ({ ...d, fallbackMotd: e.target.value }))
-                    }
-                  />
-                  <div className="mt-2 rounded-[4px] border border-[var(--border-default)] bg-[#141114] p-2">
-                    <MinecraftText
-                      text={draft.fallbackMotd}
-                      maxLines={2}
-                      className="text-xs"
+            {advHaOpen && (
+              <div className="mt-2.5 space-y-3 rounded-[6px] border border-[var(--border-muted)] bg-[var(--bg-subtle)] p-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <FormRow
+                    layout="top"
+                    label={isZh ? '备用后端 (backupBackends)' : 'Backup Backends'}
+                    hint={isZh ? '逗号分隔，主后端故障时切换' : 'Comma-separated host:port'}
+                  >
+                    <Input
+                      mono
+                      inputSize="sm"
+                      value={draft.backupBackendsText}
+                      onChange={(e) =>
+                        setDraft((d) => ({ ...d, backupBackendsText: e.target.value }))
+                      }
+                      placeholder="10.0.0.3:25565, 10.0.0.4:25565"
                     />
-                  </div>
-                </FormRow>
-                <FormRow layout="top" label={t('listeners.field.fallbackVersion')}>
-                  <Input
-                    value={draft.fallbackVersionName}
-                    onChange={(e) =>
-                      setDraft((d) => ({ ...d, fallbackVersionName: e.target.value }))
-                    }
-                    placeholder="Offline"
+                  </FormRow>
+                  <FormRow
+                    layout="top"
+                    label={isZh ? '后端权重 (weights)' : 'Backend Weights'}
+                    hint={isZh ? '正整数逗号分隔（weighted 策略使用）' : 'Positive ints for weighted strategy'}
+                  >
+                    <Input
+                      mono
+                      inputSize="sm"
+                      value={draft.weightsText}
+                      onChange={(e) => setDraft((d) => ({ ...d, weightsText: e.target.value }))}
+                      placeholder="3, 1"
+                    />
+                  </FormRow>
+                </div>
+
+                {/* Per-rule Health Check */}
+                <div className="space-y-2 border-t border-[var(--border-muted)] pt-2.5">
+                  <Switch
+                    checked={draft.hcEnabled}
+                    onChange={(v) => setDraft((d) => ({ ...d, hcEnabled: v }))}
+                    label={isZh ? '启用规则级主动健康检查' : 'Enable Per-Rule Active Health Check'}
                   />
-                </FormRow>
+                  {draft.hcEnabled && (
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                      <FormRow layout="top" label={isZh ? '模式' : 'Mode'}>
+                        <Select
+                          inputSize="sm"
+                          value={draft.hcMode}
+                          onChange={(e) =>
+                            setDraft((d) => ({ ...d, hcMode: e.target.value as HealthCheckMode }))
+                          }
+                          options={HEALTH_CHECK_MODES.map((m) => ({
+                            value: m,
+                            label: m.toUpperCase(),
+                          }))}
+                        />
+                      </FormRow>
+                      <FormRow layout="top" label={isZh ? '间隔' : 'Interval'}>
+                        <Input
+                          mono
+                          inputSize="sm"
+                          value={draft.hcInterval}
+                          onChange={(e) => setDraft((d) => ({ ...d, hcInterval: e.target.value }))}
+                          placeholder="10s"
+                        />
+                      </FormRow>
+                      <FormRow layout="top" label={isZh ? '超时' : 'Timeout'}>
+                        <Input
+                          mono
+                          inputSize="sm"
+                          value={draft.hcTimeout}
+                          onChange={(e) => setDraft((d) => ({ ...d, hcTimeout: e.target.value }))}
+                          placeholder="3s"
+                        />
+                      </FormRow>
+                      <FormRow layout="top" label={isZh ? '失败阈值' : 'Unhealthy'}>
+                        <Input
+                          mono
+                          inputSize="sm"
+                          type="number"
+                          min={1}
+                          value={draft.hcUnhealthyThreshold}
+                          onChange={(e) =>
+                            setDraft((d) => ({ ...d, hcUnhealthyThreshold: e.target.value }))
+                          }
+                        />
+                      </FormRow>
+                      <FormRow layout="top" label={isZh ? '恢复阈值' : 'Healthy'}>
+                        <Input
+                          mono
+                          inputSize="sm"
+                          type="number"
+                          min={1}
+                          value={draft.hcHealthyThreshold}
+                          onChange={(e) =>
+                            setDraft((d) => ({ ...d, hcHealthyThreshold: e.target.value }))
+                          }
+                        />
+                      </FormRow>
+                    </div>
+                  )}
+                </div>
+
+                {/* Per-rule Maintenance */}
+                <div className="space-y-2 border-t border-[var(--border-muted)] pt-2.5">
+                  <Switch
+                    checked={draft.maintEnabled}
+                    onChange={(v) => setDraft((d) => ({ ...d, maintEnabled: v }))}
+                    label={isZh ? '启用规则维护模式（返回维护 MOTD 并拒绝登录）' : 'Enable Maintenance Mode'}
+                  />
+                  {draft.maintEnabled && (
+                    <div className="space-y-2">
+                      <FormRow layout="top" label={isZh ? '维护 MOTD' : 'Maintenance MOTD'}>
+                        <Input
+                          mono
+                          inputSize="sm"
+                          value={draft.maintMotd}
+                          onChange={(e) => setDraft((d) => ({ ...d, maintMotd: e.target.value }))}
+                          placeholder="§e服务器正在维护中"
+                        />
+                      </FormRow>
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <FormRow layout="top" label={isZh ? '维护版本显示' : 'Version Label'}>
+                          <Input
+                            inputSize="sm"
+                            value={draft.maintVersionName}
+                            onChange={(e) =>
+                              setDraft((d) => ({ ...d, maintVersionName: e.target.value }))
+                            }
+                            placeholder="Maintenance"
+                          />
+                        </FormRow>
+                        <FormRow layout="top" label={isZh ? '拒绝登录提示' : 'Disconnect Message'}>
+                          <Input
+                            inputSize="sm"
+                            value={draft.maintDisconnectMessage}
+                            onChange={(e) =>
+                              setDraft((d) => ({ ...d, maintDisconnectMessage: e.target.value }))
+                            }
+                            placeholder={isZh ? '服务器维护中，请稍后再试' : 'Server under maintenance'}
+                          />
+                        </FormRow>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Collapsible Advanced 3: Protocol Enhancements & Status Override */}
+          <div className="border-t border-[var(--border-muted)] pt-3">
+            <button
+              type="button"
+              onClick={() => setAdvProtoOpen((v) => !v)}
+              className="flex w-full items-center justify-between text-left text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                {advProtoOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+                {isZh
+                  ? '高级：协议增强与状态覆盖（Hypixel / PROXY Protocol / 状态覆盖 / 离线回退）'
+                  : 'Advanced: Protocol & Status (Hypixel / PROXY Protocol / Status Override / Fallback)'}
+              </span>
+              {(draft.hypixelOptimization ||
+                draft.proxyProtocolMode !== 'off' ||
+                draft.statusOverrideEnabled ||
+                draft.fallbackEnabled) && (
+                <Badge variant="accent" mono>
+                  {isZh ? '已配置' : 'Active'}
+                </Badge>
+              )}
+            </button>
+
+            {advProtoOpen && (
+              <div className="mt-2.5 space-y-3 rounded-[6px] border border-[var(--border-muted)] bg-[var(--bg-subtle)] p-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Switch
+                    checked={draft.hypixelOptimization}
+                    onChange={(v) =>
+                      setDraft((d) => ({
+                        ...d,
+                        hypixelOptimization: v,
+                        ...(v
+                          ? {
+                              modifyVirtualHost: true,
+                              proxyProtocol: false,
+                              proxyProtocolMode: 'off',
+                              tcpShieldRealIP: false,
+                            }
+                          : {}),
+                      }))
+                    }
+                    label={
+                      isZh
+                        ? 'Hypixel 优化 (重写握手与 SRV)'
+                        : 'Hypixel Optimization (Handshake + SRV)'
+                    }
+                  />
+                  <Switch
+                    checked={draft.preserveHandshakeSuffix}
+                    onChange={(v) => setDraft((d) => ({ ...d, preserveHandshakeSuffix: v }))}
+                    label={
+                      isZh
+                        ? '保留握手后缀 (Forge/NeoForge/Fabric)'
+                        : 'Preserve Handshake Suffix (FML/Fabric)'
+                    }
+                  />
+                  <Switch
+                    checked={draft.hypixelOptimization ? false : draft.tcpShieldRealIP}
+                    disabled={draft.hypixelOptimization}
+                    onChange={(v) => setDraft((d) => ({ ...d, tcpShieldRealIP: v }))}
+                    label={t('listeners.field.tcpShield')}
+                  />
+                  <Switch
+                    checked={draft.hypixelOptimization ? true : draft.modifyVirtualHost}
+                    disabled={draft.hypixelOptimization}
+                    onChange={(v) => setDraft((d) => ({ ...d, modifyVirtualHost: v }))}
+                    label={t('listeners.field.modifyVirtualHost')}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <FormRow layout="top" label={isZh ? 'PROXY Protocol 模式' : 'PROXY Protocol Mode'}>
+                    <Select
+                      inputSize="sm"
+                      disabled={draft.hypixelOptimization}
+                      value={draft.hypixelOptimization ? 'off' : draft.proxyProtocolMode}
+                      onChange={(e) => {
+                        const mode = e.target.value as ProxyProtocolMode;
+                        setDraft((d) => ({
+                          ...d,
+                          proxyProtocolMode: mode,
+                          proxyProtocol: mode === 'send' || mode === 'both',
+                        }));
+                      }}
+                      options={PROXY_PROTOCOL_MODES.map((m) => ({
+                        value: m,
+                        label:
+                          m === 'off'
+                            ? isZh
+                              ? '关闭 (off)'
+                              : 'Off'
+                            : m === 'send'
+                              ? isZh
+                                ? '向后端发送 (send)'
+                                : 'Send to backend (send)'
+                              : m === 'receive'
+                                ? isZh
+                                  ? '接收上游头 (receive)'
+                                  : 'Receive from upstream (receive)'
+                                : isZh
+                                  ? '双向 (both)'
+                                  : 'Both (receive + send)',
+                      }))}
+                    />
+                  </FormRow>
+                  <FormRow
+                    layout="top"
+                    label={t('listeners.field.cachePingTTL')}
+                    error={getFieldError(['cachePingTTL'])}
+                  >
+                    <Input
+                      mono
+                      inputSize="sm"
+                      value={draft.cachePingTTL}
+                      onChange={(e) => setDraft((d) => ({ ...d, cachePingTTL: e.target.value }))}
+                      placeholder="10s"
+                    />
+                  </FormRow>
+                </div>
+
+                {/* Lite Status Override */}
+                <div className="space-y-2 border-t border-[var(--border-muted)] pt-2.5">
+                  <Switch
+                    checked={draft.statusOverrideEnabled}
+                    onChange={(v) => setDraft((d) => ({ ...d, statusOverrideEnabled: v }))}
+                    label={isZh ? '自定义服务器列表状态覆盖 (statusOverride)' : 'Custom Status Override (MOTD / Version / Favicon)'}
+                  />
+                  {draft.statusOverrideEnabled && (
+                    <div className="space-y-2.5 pt-1">
+                      <FormRow layout="top" label="MOTD">
+                        <Textarea
+                          mono
+                          rows={2}
+                          value={draft.statusOverrideMotd}
+                          onChange={(e) =>
+                            setDraft((d) => ({ ...d, statusOverrideMotd: e.target.value }))
+                          }
+                        />
+                        {draft.statusOverrideMotd && (
+                          <div className="mt-1.5 rounded-[4px] border border-[var(--border-default)] bg-[#141114] p-2">
+                            <MinecraftText
+                              text={draft.statusOverrideMotd}
+                              maxLines={2}
+                              className="text-xs"
+                            />
+                          </div>
+                        )}
+                      </FormRow>
+                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                        <FormRow layout="top" label={isZh ? '版本名' : 'Version'}>
+                          <Input
+                            inputSize="sm"
+                            value={draft.statusOverrideVersionName}
+                            onChange={(e) =>
+                              setDraft((d) => ({ ...d, statusOverrideVersionName: e.target.value }))
+                            }
+                            placeholder="1.21.4"
+                          />
+                        </FormRow>
+                        <FormRow layout="top" label={isZh ? '协议号' : 'Protocol'}>
+                          <Input
+                            mono
+                            inputSize="sm"
+                            type="number"
+                            value={draft.statusOverrideProtocol}
+                            onChange={(e) =>
+                              setDraft((d) => ({ ...d, statusOverrideProtocol: e.target.value }))
+                            }
+                            placeholder="769"
+                          />
+                        </FormRow>
+                        <FormRow layout="top" label={isZh ? '在线人数' : 'Online'}>
+                          <Input
+                            mono
+                            inputSize="sm"
+                            type="number"
+                            min={0}
+                            value={draft.statusOverrideOnlinePlayers}
+                            onChange={(e) =>
+                              setDraft((d) => ({
+                                ...d,
+                                statusOverrideOnlinePlayers: e.target.value,
+                              }))
+                            }
+                          />
+                        </FormRow>
+                        <FormRow layout="top" label={isZh ? '最大人数' : 'Max'}>
+                          <Input
+                            mono
+                            inputSize="sm"
+                            type="number"
+                            min={0}
+                            value={draft.statusOverrideMaxPlayers}
+                            onChange={(e) =>
+                              setDraft((d) => ({ ...d, statusOverrideMaxPlayers: e.target.value }))
+                            }
+                          />
+                        </FormRow>
+                      </div>
+                      <FormRow layout="top" label={isZh ? 'Favicon Data URI（可选）' : 'Favicon Data URI (Optional)'}>
+                        <Input
+                          mono
+                          inputSize="sm"
+                          value={draft.statusOverrideFavicon}
+                          onChange={(e) =>
+                            setDraft((d) => ({ ...d, statusOverrideFavicon: e.target.value }))
+                          }
+                          placeholder="data:image/png;base64,..."
+                        />
+                      </FormRow>
+                    </div>
+                  )}
+                </div>
+
+                {/* Optional Fallback MOTD */}
+                <div className="space-y-2 border-t border-[var(--border-muted)] pt-2.5">
+                  <Switch
+                    checked={draft.fallbackEnabled}
+                    onChange={(v) => setDraft((d) => ({ ...d, fallbackEnabled: v }))}
+                    label={t('listeners.field.fallbackEnable')}
+                  />
+
+                  {draft.fallbackEnabled && (
+                    <div className="space-y-2.5 pt-1">
+                      <FormRow layout="top" label={t('listeners.field.fallbackMotd')}>
+                        <Textarea
+                          mono
+                          rows={2}
+                          value={draft.fallbackMotd}
+                          onChange={(e) =>
+                            setDraft((d) => ({ ...d, fallbackMotd: e.target.value }))
+                          }
+                        />
+                        <div className="mt-2 rounded-[4px] border border-[var(--border-default)] bg-[#141114] p-2">
+                          <MinecraftText
+                            text={draft.fallbackMotd}
+                            maxLines={2}
+                            className="text-xs"
+                          />
+                        </div>
+                      </FormRow>
+                      <FormRow layout="top" label={t('listeners.field.fallbackVersion')}>
+                        <Input
+                          inputSize="sm"
+                          value={draft.fallbackVersionName}
+                          onChange={(e) =>
+                            setDraft((d) => ({ ...d, fallbackVersionName: e.target.value }))
+                          }
+                          placeholder="Offline"
+                        />
+                      </FormRow>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>

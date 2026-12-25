@@ -4,6 +4,8 @@ import os from 'node:os';
 import { performance } from 'node:perf_hooks';
 import type {
   DNSDiagnostic,
+  DiagnosticConclusion,
+  DiagnosticFact,
   NetworkDiagnosticReport,
   NetworkDiagnosticRequest,
   ProxySegmentDiagnostic,
@@ -223,28 +225,206 @@ export async function runHostNetworkDiagnostics(
     error: lastError ?? (slp && !slpOk ? slp.error || slp.status : undefined),
   };
 
+  const checkedAt = new Date().toISOString();
+  const facts: DiagnosticFact[] = [
+    {
+      id: 'dns.resolved_ips',
+      category: 'dns',
+      metric: 'resolvedIpsCount',
+      value: dnsDiag.resolvedIps.length,
+      unit: 'ips',
+      measuredAt: checkedAt,
+      source: 'measured',
+    },
+    {
+      id: 'dns.lookup_ms',
+      category: 'dns',
+      metric: 'lookupMs',
+      value: dnsDiag.lookupMs,
+      unit: 'ms',
+      measuredAt: checkedAt,
+      source: 'measured',
+    },
+    ...(dnsDiag.srvRecord
+      ? [
+          {
+            id: 'dns.srv_record',
+            category: 'dns' as const,
+            metric: 'srvRecord',
+            value: dnsDiag.srvRecord,
+            measuredAt: checkedAt,
+            source: 'measured' as const,
+          },
+        ]
+      : []),
+    {
+      id: 'proxy.active',
+      category: 'proxy',
+      metric: 'listenerActive',
+      value: proxySegment.active,
+      measuredAt: checkedAt,
+      source: 'measured',
+    },
+    {
+      id: 'proxy.rtt_ms',
+      category: 'proxy',
+      metric: 'listenerRttMs',
+      value: proxySegment.rttMs,
+      unit: 'ms',
+      measuredAt: checkedAt,
+      source: 'measured',
+    },
+    {
+      id: 'target.tcp_loss_pct',
+      category: 'target',
+      metric: 'lossPercent',
+      value: lossPercent,
+      unit: '%',
+      measuredAt: checkedAt,
+      source: 'measured',
+    },
+    {
+      id: 'target.tcp_avg_ms',
+      category: 'target',
+      metric: 'tcpAvgMs',
+      value: tcpAvgMs,
+      unit: 'ms',
+      measuredAt: checkedAt,
+      source: 'measured',
+    },
+    {
+      id: 'target.tcp_jitter_ms',
+      category: 'target',
+      metric: 'jitterMs',
+      value: jitterMs,
+      unit: 'ms',
+      measuredAt: checkedAt,
+      source: 'measured',
+    },
+    {
+      id: 'slp.online',
+      category: 'slp',
+      metric: 'slpOnline',
+      value: Boolean(slpOk),
+      measuredAt: checkedAt,
+      source: 'measured',
+    },
+    {
+      id: 'slp.avg_ms',
+      category: 'slp',
+      metric: 'slpAvgMs',
+      value: slpAvgMs,
+      unit: 'ms',
+      measuredAt: checkedAt,
+      source: 'measured',
+    },
+    {
+      id: 'tcp.kernel_supported',
+      category: 'tcp',
+      metric: 'kernelTcpInfoSupported',
+      value: false,
+      measuredAt: checkedAt,
+      source: 'measured',
+    },
+  ];
+
   const recommendations: string[] = [];
+  const conclusions: DiagnosticConclusion[] = [];
+
   if (dnsDiag.error) {
-    recommendations.push('DNS resolution failed for target host; verify domain spelling and upstream DNS.');
+    const rec = 'DNS resolution failed for target host; verify domain spelling and upstream DNS.';
+    recommendations.push(rec);
+    conclusions.push({
+      id: 'conclusion.dns_failed',
+      severity: 'error',
+      confidence: 'high',
+      summary: `DNS resolution failed for ${targetHost}: ${dnsDiag.error}`,
+      basisFactIds: ['dns.resolved_ips', 'dns.lookup_ms'],
+      recommendation: rec,
+    });
   }
   if (proxySegment.status === 'stopped' || proxySegment.status === 'unreachable') {
-    recommendations.push('Proxy listener is not active; start Gate Extra and ensure the rule is enabled.');
+    const rec = 'Proxy listener is not active; start Gate Extra and ensure the rule is enabled.';
+    recommendations.push(rec);
+    conclusions.push({
+      id: 'conclusion.proxy_inactive',
+      severity: proxySegment.status === 'unreachable' ? 'error' : 'warn',
+      confidence: 'high',
+      summary: `Proxy listener ${proxySegment.listenAddr || '(unspecified)'} is ${proxySegment.status}.`,
+      basisFactIds: ['proxy.active', 'proxy.rtt_ms'],
+      recommendation: rec,
+    });
   }
   if (targetStatus === 'unreachable') {
-    recommendations.push('Cannot reach source server over TCP; verify host/port, firewall rules, and server status.');
+    const rec = 'Cannot reach source server over TCP; verify host/port, firewall rules, and server status.';
+    recommendations.push(rec);
+    conclusions.push({
+      id: 'conclusion.target_unreachable',
+      severity: 'error',
+      confidence: 'high',
+      summary: `All ${samples} TCP connect probes to ${dialHost}:${dialPort} failed.`,
+      basisFactIds: ['target.tcp_loss_pct', 'target.tcp_avg_ms'],
+      recommendation: rec,
+    });
   } else {
     if (lossPercent > 0) {
-      recommendations.push(`${lossPercent}% of TCP probes failed between proxy host and source server.`);
+      const rec = `${lossPercent}% of TCP probes failed between proxy host and source server.`;
+      recommendations.push(rec);
+      conclusions.push({
+        id: 'conclusion.target_loss',
+        severity: 'error',
+        confidence: 'high',
+        summary: `Observed ${lossPercent}% TCP probe loss to ${dialHost}:${dialPort}.`,
+        basisFactIds: ['target.tcp_loss_pct'],
+        recommendation: rec,
+      });
     }
     if ((tcpAvgMs ?? 0) > 150) {
-      recommendations.push(`High average RTT (${tcpAvgMs} ms) to source server — possible cross-region latency or congestion.`);
+      const rec = `High average RTT (${tcpAvgMs} ms) to source server — possible cross-region latency or congestion.`;
+      recommendations.push(rec);
+      conclusions.push({
+        id: 'conclusion.high_rtt',
+        severity: 'warn',
+        confidence: 'medium',
+        summary: `Average TCP RTT to ${dialHost}:${dialPort} is ${tcpAvgMs} ms.`,
+        basisFactIds: ['target.tcp_avg_ms'],
+        recommendation: rec,
+      });
     }
     if ((jitterMs ?? 0) > 35) {
-      recommendations.push(`High RTT jitter (${jitterMs} ms) — possible route congestion.`);
+      const rec = `High RTT jitter (${jitterMs} ms) — possible route congestion.`;
+      recommendations.push(rec);
+      conclusions.push({
+        id: 'conclusion.high_jitter',
+        severity: 'warn',
+        confidence: 'medium',
+        summary: `Measured TCP RTT jitter is ${jitterMs} ms across ${samples} samples.`,
+        basisFactIds: ['target.tcp_jitter_ms'],
+        recommendation: rec,
+      });
     }
     if (!slpOk) {
-      recommendations.push('TCP connected but Minecraft SLP did not respond; verify Minecraft server port and PROXY Protocol settings.');
+      const rec = 'TCP connected but Minecraft SLP did not respond; verify Minecraft server port and PROXY Protocol settings.';
+      recommendations.push(rec);
+      conclusions.push({
+        id: 'conclusion.slp_failed',
+        severity: 'warn',
+        confidence: 'high',
+        summary: 'TCP port is reachable, but Minecraft Server List Ping (SLP) failed.',
+        basisFactIds: ['target.tcp_avg_ms', 'slp.online'],
+        recommendation: rec,
+      });
     }
+  }
+
+  if (conclusions.length === 0) {
+    conclusions.push({
+      id: 'conclusion.healthy',
+      severity: 'info',
+      confidence: 'high',
+      summary: `Target ${dialHost}:${dialPort} responded cleanly over TCP (${tcpAvgMs} ms avg) and Minecraft SLP.`,
+      basisFactIds: ['target.tcp_avg_ms', 'target.tcp_loss_pct', 'slp.online', 'slp.avg_ms'],
+    });
   }
 
   let verdict: NetworkDiagnosticReport['verdict'] = 'healthy';
@@ -259,7 +439,7 @@ export async function runHostNetworkDiagnostics(
   return {
     source: 'manager_host',
     os: `${os.platform()}/${os.arch()}`,
-    checkedAt: new Date().toISOString(),
+    checkedAt,
     durationMs: Math.round(performance.now() - startTotal),
     dns: dnsDiag,
     proxySegment,
@@ -268,5 +448,7 @@ export async function runHostNetworkDiagnostics(
     traffic: { totalIngressBytes: 0, totalEgressBytes: 0 },
     verdict,
     recommendations,
+    facts,
+    conclusions,
   };
 }

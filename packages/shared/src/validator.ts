@@ -896,7 +896,140 @@ export function validateGateConfig(
           hosts: effectiveHosts,
         });
       }
+
+      if (Array.isArray(listener.weights) && listener.weights.length > 0 && listener.weights.length !== backends.length) {
+        pushError(
+          'INVALID_EXTRA_LISTENER_WEIGHTS',
+          ['extra', 'listeners', idx, 'weights'],
+          `Extra listener "${id || idx + 1}" weights length (${listener.weights.length}) must match backend length (${backends.length}).`,
+        );
+      }
+
+      if (Array.isArray(listener.backupBackends)) {
+        listener.backupBackends.forEach((bAddr, bIdx) => {
+          if (typeof bAddr !== 'string' || !isValidHostPort(bAddr)) {
+            pushError(
+              'INVALID_EXTRA_BACKUP_BACKEND',
+              ['extra', 'listeners', idx, 'backupBackends', bIdx],
+              `Extra listener "${id || idx + 1}" backup backend "${String(bAddr)}" must be a valid host:port.`,
+            );
+          }
+        });
+      }
     });
+  }
+
+  // 17. Gate Extra outbounds, security, apiAuth, drainTimeout semantic checks
+  if (isPlainObject(root.extra)) {
+    const extraObj = root.extra;
+
+    if (extraObj.drainTimeout !== undefined) {
+      const dt = extraObj.drainTimeout;
+      const ms = typeof dt === 'string' || typeof dt === 'number' ? parseGoDurationMs(dt) : null;
+      if (ms === null || ms <= 0) {
+        pushError(
+          'INVALID_EXTRA_DRAIN_TIMEOUT',
+          ['extra', 'drainTimeout'],
+          `extra.drainTimeout must be a positive Go duration (got "${String(dt)}").`,
+        );
+      }
+    }
+
+    const outboundNames = new Set<string>(['direct']);
+    if (Array.isArray(extraObj.outbounds)) {
+      const seenOutbounds = new Set<string>();
+      extraObj.outbounds.forEach((ob, idx) => {
+        if (!isPlainObject(ob)) return;
+        const name = typeof ob.name === 'string' ? ob.name.trim() : '';
+        if (!name) {
+          pushError('INVALID_EXTRA_OUTBOUND_NAME', ['extra', 'outbounds', idx, 'name'], `Outbound #${idx + 1} requires a non-empty name.`);
+        } else {
+          const lower = name.toLowerCase();
+          if (seenOutbounds.has(lower)) {
+            pushError('DUPLICATE_EXTRA_OUTBOUND_NAME', ['extra', 'outbounds', idx, 'name'], `Duplicate outbound name "${name}".`);
+          }
+          seenOutbounds.add(lower);
+          outboundNames.add(lower);
+        }
+        if ((ob.type === 'socks5' || ob.type === 'http_connect') && (typeof ob.address !== 'string' || !isValidHostPort(ob.address))) {
+          pushError(
+            'INVALID_EXTRA_OUTBOUND_ADDRESS',
+            ['extra', 'outbounds', idx, 'address'],
+            `Outbound "${name || idx + 1}" of type "${ob.type}" requires a valid host:port address.`,
+          );
+        }
+        if (ob.bindAddress !== undefined && ob.bindAddress !== '' && (typeof ob.bindAddress !== 'string' || !isValidIpOrCidr(ob.bindAddress) || ob.bindAddress.includes('/'))) {
+          pushError(
+            'INVALID_EXTRA_OUTBOUND_BIND',
+            ['extra', 'outbounds', idx, 'bindAddress'],
+            `Outbound "${name || idx + 1}" bindAddress "${String(ob.bindAddress)}" must be a valid IPv4/IPv6 address.`,
+          );
+        }
+      });
+
+      if (Array.isArray(extraObj.listeners)) {
+        extraObj.listeners.forEach((listener, idx) => {
+          if (!isPlainObject(listener)) return;
+          if (typeof listener.outbound === 'string' && listener.outbound.trim() && !outboundNames.has(listener.outbound.trim().toLowerCase())) {
+            pushError(
+              'UNKNOWN_EXTRA_OUTBOUND',
+              ['extra', 'listeners', idx, 'outbound'],
+              `Listener "${listener.id || idx + 1}" references unknown outbound "${listener.outbound}".`,
+            );
+          }
+          if (Array.isArray(listener.outbounds)) {
+            listener.outbounds.forEach((ref, rIdx) => {
+              if (typeof ref === 'string' && ref.trim() && !outboundNames.has(ref.trim().toLowerCase())) {
+                pushError(
+                  'UNKNOWN_EXTRA_OUTBOUND',
+                  ['extra', 'listeners', idx, 'outbounds', rIdx],
+                  `Listener "${listener.id || idx + 1}" references unknown outbound "${ref}".`,
+                );
+              }
+            });
+          }
+        });
+      }
+    }
+
+    if (isPlainObject(extraObj.security)) {
+      const sec = extraObj.security;
+      for (const listKey of ['allowList', 'denyList'] as const) {
+        const list = sec[listKey];
+        if (Array.isArray(list)) {
+          list.forEach((entry, idx) => {
+            if (typeof entry !== 'string' || !isValidIpOrCidr(entry)) {
+              pushError(
+                'INVALID_SECURITY_CIDR',
+                ['extra', 'security', listKey, idx],
+                `Invalid IP or CIDR "${String(entry)}" in extra.security.${listKey}.`,
+              );
+            }
+          });
+        }
+      }
+      if (sec.handshakeTimeout !== undefined) {
+        const ht = sec.handshakeTimeout;
+        const ms = typeof ht === 'string' || typeof ht === 'number' ? parseGoDurationMs(ht) : null;
+        if (ms === null || ms <= 0) {
+          pushError(
+            'INVALID_HANDSHAKE_TIMEOUT',
+            ['extra', 'security', 'handshakeTimeout'],
+            `extra.security.handshakeTimeout must be a positive Go duration.`,
+          );
+        }
+      }
+    }
+
+    if (isPlainObject(extraObj.apiAuth) && extraObj.apiAuth.enabled === true) {
+      if (typeof extraObj.apiAuth.token !== 'string' || extraObj.apiAuth.token.trim().length < 8) {
+        pushError(
+          'INVALID_EXTRA_API_AUTH_TOKEN',
+          ['extra', 'apiAuth', 'token'],
+          'extra.apiAuth.token must be at least 8 characters when apiAuth.enabled is true.',
+        );
+      }
+    }
   }
 
   const valid = errors.length === 0;

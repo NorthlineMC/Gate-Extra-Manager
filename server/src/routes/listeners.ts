@@ -6,11 +6,15 @@ import {
   type ProxyLineInput,
 } from '@gate-manager/shared';
 import type { FastifyInstance } from 'fastify';
+import type { AuditStore } from '../services/audit-store.js';
+import type { NodeManager } from '../services/node-manager.js';
 import type { RuntimeManager } from '../services/runtime-manager.js';
 import { ok, parseOrThrow } from '../utils/errors.js';
 
 export interface ListenersRoutesOptions {
   runtimeManager: RuntimeManager;
+  auditStore?: AuditStore;
+  nodeManager?: NodeManager;
 }
 
 function isDirectProxyLineInput(
@@ -39,6 +43,8 @@ function isDirectProxyLineInput(
 export async function registerListenersRoutes(
   app: FastifyInstance,
   runtimeManager: RuntimeManager,
+  auditStore?: AuditStore,
+  nodeManager?: NodeManager,
 ): Promise<void> {
   const listenerManager = runtimeManager.getListenerManager();
 
@@ -49,6 +55,7 @@ export async function registerListenersRoutes(
   });
 
   app.post('/api/v1/listeners', async (request, reply) => {
+    const actor = request.authSession?.user.username ?? 'admin';
     const parsed = parseOrThrow(proxyLineInputSchema, request.body ?? {});
     const input: ProxyLineInput = {
       ...parsed,
@@ -57,10 +64,20 @@ export async function registerListenersRoutes(
         : parsed.fallback,
     };
     const saved = await listenerManager.createLine(input);
+    await auditStore?.record({
+      actor,
+      category: 'listener',
+      action: 'listener.create',
+      target: saved.line?.id ?? input.name,
+      nodeId: 'local',
+      outcome: 'success',
+      detail: `${input.name} (${input.listenHost}:${input.listenPort} -> ${input.targetHost}:${input.targetPort})`,
+    });
     return reply.status(201).send(ok(saved));
   });
 
   app.put<{ Params: { id: string } }>('/api/v1/listeners/:id', async (request) => {
+    const actor = request.authSession?.user.username ?? 'admin';
     const parsed = parseOrThrow(proxyLineInputSchema, request.body ?? {});
     const input: ProxyLineInput = {
       ...parsed,
@@ -69,21 +86,57 @@ export async function registerListenersRoutes(
         : parsed.fallback,
     };
     const saved = await listenerManager.updateLine(request.params.id, input);
+    await auditStore?.record({
+      actor,
+      category: 'listener',
+      action: 'listener.update',
+      target: request.params.id,
+      nodeId: 'local',
+      outcome: 'success',
+      detail: `${input.name} (${input.listenHost}:${input.listenPort} -> ${input.targetHost}:${input.targetPort})`,
+    });
     return ok(saved);
   });
 
   app.post<{ Params: { id: string } }>('/api/v1/listeners/:id/enable', async (request) => {
+    const actor = request.authSession?.user.username ?? 'admin';
     const saved = await listenerManager.setLineEnabled(request.params.id, true);
+    await auditStore?.record({
+      actor,
+      category: 'listener',
+      action: 'listener.enable',
+      target: request.params.id,
+      nodeId: 'local',
+      outcome: 'success',
+    });
     return ok(saved);
   });
 
   app.post<{ Params: { id: string } }>('/api/v1/listeners/:id/disable', async (request) => {
+    const actor = request.authSession?.user.username ?? 'admin';
     const saved = await listenerManager.setLineEnabled(request.params.id, false);
+    await auditStore?.record({
+      actor,
+      category: 'listener',
+      action: 'listener.disable',
+      target: request.params.id,
+      nodeId: 'local',
+      outcome: 'success',
+    });
     return ok(saved);
   });
 
   app.delete<{ Params: { id: string } }>('/api/v1/listeners/:id', async (request) => {
+    const actor = request.authSession?.user.username ?? 'admin';
     const saved = await listenerManager.deleteLine(request.params.id);
+    await auditStore?.record({
+      actor,
+      category: 'listener',
+      action: 'listener.delete',
+      target: request.params.id,
+      nodeId: 'local',
+      outcome: 'success',
+    });
     return ok(saved);
   });
 
@@ -122,16 +175,35 @@ export async function registerListenersRoutes(
   });
 
   app.post('/api/v1/listeners/quick-forward', async (request, reply) => {
+    const actor = request.authSession?.user.username ?? 'admin';
     const parsed = parseOrThrow(quickForwardRequestSchema, request.body ?? {});
     const result = await listenerManager.quickForward(parsed);
+    await auditStore?.record({
+      actor,
+      category: 'listener',
+      action: 'listener.quick_forward',
+      target: result.line.id,
+      nodeId: 'local',
+      outcome: 'success',
+      detail: `${result.connectAddress} -> ${parsed.targetHost}:${parsed.targetPort}`,
+    });
     return reply.status(201).send(ok(result));
   });
 
-  app.post('/api/v1/listeners/diagnostics', async (request) => {
-    const parsed = parseOrThrow(networkDiagnosticRequestSchema, request.body ?? {});
-    const report = await listenerManager.runDiagnostics(parsed);
-    return ok(report);
-  });
+  app.post<{ Querystring: { nodeId?: string } }>(
+    '/api/v1/listeners/diagnostics',
+    async (request) => {
+      const parsed = parseOrThrow(networkDiagnosticRequestSchema, request.body ?? {});
+      const nodeId = request.query?.nodeId?.trim();
+      if (nodeId && nodeId !== 'local' && nodeManager) {
+        const resolved = await nodeManager.resolveTargetClient(nodeId, 15000);
+        const report = await listenerManager.runDiagnostics(parsed, resolved.client);
+        return ok(report);
+      }
+      const report = await listenerManager.runDiagnostics(parsed);
+      return ok(report);
+    },
+  );
 
   app.post<{ Params: { id: string }; Body?: { samples?: number } }>(
     '/api/v1/listeners/:id/diagnostics',
@@ -162,5 +234,5 @@ export async function listenersRoutes(
   app: FastifyInstance,
   opts: ListenersRoutesOptions,
 ): Promise<void> {
-  await registerListenersRoutes(app, opts.runtimeManager);
+  await registerListenersRoutes(app, opts.runtimeManager, opts.auditStore, opts.nodeManager);
 }

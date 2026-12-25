@@ -3,6 +3,7 @@ import {
   type MetricsRange,
 } from '@gate-manager/shared';
 import type { FastifyInstance } from 'fastify';
+import type { AuditStore } from '../services/audit-store.js';
 import type { RuntimeManager } from '../services/runtime-manager.js';
 import { ok, parseOrThrow } from '../utils/errors.js';
 
@@ -11,6 +12,7 @@ const VALID_RANGES = new Set<MetricsRange>(['15m', '1h', '6h', '24h']);
 export async function registerRuntimeRoutes(
   app: FastifyInstance,
   runtimeManager: RuntimeManager,
+  auditStore?: AuditStore,
 ): Promise<void> {
   app.get('/api/v1/health', async () => {
     return ok({
@@ -25,25 +27,61 @@ export async function registerRuntimeRoutes(
     return ok(status);
   });
 
-  app.post('/api/v1/runtime/start', async () => {
+  app.post('/api/v1/runtime/start', async (request) => {
+    const actor = request.authSession?.user.username ?? 'admin';
     const res = await runtimeManager.getAdapter().start();
+    await auditStore?.record({
+      actor,
+      category: 'runtime',
+      action: 'runtime.start',
+      nodeId: 'local',
+      outcome: 'success',
+      detail: res.message,
+    });
     return ok(res);
   });
 
   app.post('/api/v1/runtime/stop', async (request) => {
+    const actor = request.authSession?.user.username ?? 'admin';
     const body = request.body && typeof request.body === 'object' ? request.body : {};
     const parsed = parseOrThrow(runtimeStopRequestSchema, body);
     const res = await runtimeManager.getAdapter().stop(parsed.gracefulTimeoutMs);
+    await auditStore?.record({
+      actor,
+      category: 'runtime',
+      action: 'runtime.stop',
+      nodeId: 'local',
+      outcome: 'success',
+      detail: res.message,
+    });
     return ok(res);
   });
 
-  app.post('/api/v1/runtime/restart', async () => {
+  app.post('/api/v1/runtime/restart', async (request) => {
+    const actor = request.authSession?.user.username ?? 'admin';
     const res = await runtimeManager.getAdapter().restart();
+    await auditStore?.record({
+      actor,
+      category: 'runtime',
+      action: 'runtime.restart',
+      nodeId: 'local',
+      outcome: 'success',
+      detail: res.message,
+    });
     return ok(res);
   });
 
-  app.post('/api/v1/runtime/reload', async () => {
+  app.post('/api/v1/runtime/reload', async (request) => {
+    const actor = request.authSession?.user.username ?? 'admin';
     const res = await runtimeManager.getAdapter().reload();
+    await auditStore?.record({
+      actor,
+      category: 'runtime',
+      action: 'runtime.reload',
+      nodeId: 'local',
+      outcome: 'success',
+      detail: res.message,
+    });
     return ok(res);
   });
 

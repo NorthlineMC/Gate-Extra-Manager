@@ -7,17 +7,21 @@ import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import { ERROR_CODES } from '@gate-manager/shared';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { registerAuditRoutes } from './routes/audit.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerConfigRoutes } from './routes/config.js';
+import { registerInsightsRoutes } from './routes/insights.js';
 import { listenersRoutes } from './routes/listeners.js';
 import { registerLogRoutes } from './routes/logs.js';
 import { registerMotdRoutes } from './routes/motd.js';
+import { registerNodeRoutes } from './routes/nodes.js';
 import { registerPlayerRoutes } from './routes/players.js';
 import { registerRoutingRoutes } from './routes/routing.js';
 import { registerRuntimeRoutes } from './routes/runtime.js';
 import { registerSettingsRoutes } from './routes/settings.js';
 import { registerSetupRoutes } from './routes/setup.js';
 import { registerWebSocketRoutes } from './routes/ws.js';
+import { AuditStore } from './services/audit-store.js';
 import {
   AuthStore,
   type AuthStoreOptions,
@@ -26,6 +30,7 @@ import {
 import { ConfigStore } from './services/config-store.js';
 import { EventBus } from './services/event-bus.js';
 import { LogBuffer } from './services/log-buffer.js';
+import { NodeManager } from './services/node-manager.js';
 import { RuntimeManager } from './services/runtime-manager.js';
 import { fail, fastifyErrorHandler } from './utils/errors.js';
 
@@ -55,6 +60,8 @@ export interface GateManagerApp {
   app: FastifyInstance;
   configStore: ConfigStore;
   authStore: AuthStore;
+  auditStore: AuditStore;
+  nodeManager: NodeManager;
   logBuffer: LogBuffer;
   eventBus: EventBus;
   runtimeManager: RuntimeManager;
@@ -70,6 +77,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<GateMan
   const authStore = new AuthStore(dataDir, options.authOptions);
   await authStore.init();
 
+  const auditStore = new AuditStore(dataDir);
+  await auditStore.init();
+
   const logBuffer = new LogBuffer(3000);
   logBuffer.enableFilePersistence(path.join(dataDir, 'logs', 'gate-manager.log'));
   const eventBus = new EventBus();
@@ -79,6 +89,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<GateMan
     webPanelHost: options.webPanelHost,
   });
   await runtimeManager.init();
+
+  const nodeManager = new NodeManager(dataDir, runtimeManager);
+  await nodeManager.init();
 
   const app = Fastify({
     logger: options.logger ?? false,
@@ -160,19 +173,28 @@ export async function createApp(options: CreateAppOptions = {}): Promise<GateMan
   });
 
   // Register REST & WebSocket API routes
-  await registerSetupRoutes(app, runtimeManager, authStore, {
-    webPanelPort: options.webPanelPort,
-    webPanelHost: options.webPanelHost,
-  });
-  await registerAuthRoutes(app, authStore);
-  await registerRuntimeRoutes(app, runtimeManager);
+  await registerSetupRoutes(
+    app,
+    runtimeManager,
+    authStore,
+    {
+      webPanelPort: options.webPanelPort,
+      webPanelHost: options.webPanelHost,
+    },
+    auditStore,
+  );
+  await registerAuthRoutes(app, authStore, auditStore);
+  await registerRuntimeRoutes(app, runtimeManager, auditStore);
   await registerRoutingRoutes(app, runtimeManager);
   await registerPlayerRoutes(app, runtimeManager);
   await registerMotdRoutes(app, runtimeManager);
   await registerLogRoutes(app, runtimeManager);
-  await registerConfigRoutes(app, runtimeManager);
-  await registerSettingsRoutes(app, runtimeManager);
-  await listenersRoutes(app, { runtimeManager });
+  await registerConfigRoutes(app, runtimeManager, auditStore);
+  await registerSettingsRoutes(app, runtimeManager, auditStore);
+  await listenersRoutes(app, { runtimeManager, auditStore, nodeManager });
+  await registerNodeRoutes(app, nodeManager, auditStore);
+  await registerInsightsRoutes(app, nodeManager, auditStore);
+  await registerAuditRoutes(app, auditStore);
   await registerWebSocketRoutes(app, runtimeManager);
 
   // Serve built frontend static assets when web/dist exists
@@ -211,6 +233,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<GateMan
     app,
     configStore,
     authStore,
+    auditStore,
+    nodeManager,
     logBuffer,
     eventBus,
     runtimeManager,

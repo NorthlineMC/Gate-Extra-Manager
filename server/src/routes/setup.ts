@@ -10,6 +10,7 @@ import {
   type SetupStatus,
 } from '@gate-manager/shared';
 import type { FastifyInstance } from 'fastify';
+import type { AuditStore } from '../services/audit-store.js';
 import type { AuthStore } from '../services/auth-store.js';
 import {
   detectGateBinary,
@@ -31,6 +32,7 @@ export async function registerSetupRoutes(
   runtimeManager: RuntimeManager,
   authStore: AuthStore,
   options: SetupRouteOptions = {},
+  auditStore?: AuditStore,
 ): Promise<void> {
   const { configStore, logBuffer, eventBus } = runtimeManager;
 
@@ -224,6 +226,13 @@ export async function registerSetupRoutes(
         'setup.initialized',
         `Gate Manager initialized (admin: ${session.user.username}, API bind: ${gateApiBind})`,
       );
+      await auditStore?.record({
+        actor: session.user.username,
+        category: 'auth',
+        action: 'setup.initialize',
+        outcome: 'success',
+        detail: `Initialized Gate Manager (mode=${nextRuntimeMode}, apiBind=${gateApiBind})`,
+      });
 
       const response: SetupInitializeResponse = {
         ...session,

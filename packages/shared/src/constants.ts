@@ -51,6 +51,10 @@ export const ERROR_CODES = {
   GATE_UNAVAILABLE: 'GATE_UNAVAILABLE',
   GATE_STOPPED: 'GATE_STOPPED',
   BINARY_NOT_FOUND: 'BINARY_NOT_FOUND',
+  FORBIDDEN: 'FORBIDDEN',
+  RATE_LIMITED: 'RATE_LIMITED',
+  NODE_UNREACHABLE: 'NODE_UNREACHABLE',
+  DRAINING_ACTIVE: 'DRAINING_ACTIVE',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 } as const;
 
@@ -62,7 +66,48 @@ export const LITE_STRATEGIES = [
   'round-robin',
   'least-connections',
   'lowest-latency',
+  'weighted',
 ] as const;
+
+export const OUTBOUND_TYPES = ['direct', 'socks5', 'http_connect'] as const;
+export type OutboundType = (typeof OUTBOUND_TYPES)[number];
+
+export const IP_FAMILIES = ['auto', 'ipv4', 'ipv6', 'dual_stack'] as const;
+export type IpFamily = (typeof IP_FAMILIES)[number];
+
+export const OUTBOUND_STRATEGIES = [
+  'sequential',
+  'lowest_latency',
+  'highest_success',
+  'auto',
+] as const;
+export type OutboundSelectionStrategy = (typeof OUTBOUND_STRATEGIES)[number];
+
+export const PROXY_PROTOCOL_MODES = ['off', 'send', 'receive', 'both'] as const;
+export type ProxyProtocolMode = (typeof PROXY_PROTOCOL_MODES)[number];
+
+export const HEALTH_CHECK_MODES = ['tcp', 'slp'] as const;
+export type HealthCheckMode = (typeof HEALTH_CHECK_MODES)[number];
+
+export const INSIGHTS_RANGES = ['1m', '5m', '15m', '1h', '6h', '24h'] as const;
+export type InsightsRange = (typeof INSIGHTS_RANGES)[number];
+
+export const NODE_KINDS = ['local', 'remote'] as const;
+export type NodeKind = (typeof NODE_KINDS)[number];
+
+export const NODE_STATUSES = ['online', 'degraded', 'offline', 'reconnecting'] as const;
+export type NodeConnectionStatus = (typeof NODE_STATUSES)[number];
+
+export const AUDIT_CATEGORIES = [
+  'auth',
+  'config',
+  'listener',
+  'runtime',
+  'node',
+  'security',
+  'draining',
+] as const;
+export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
 
 export const FORWARDING_MODES = [
   'none',

@@ -351,6 +351,115 @@ export const NetworkDiagnosticsPanel: React.FC<NetworkDiagnosticsPanelProps> = (
           </div>
         )}
 
+        {/* Measured Facts vs Inferred Conclusions */}
+        {((report.facts && report.facts.length > 0) ||
+          (report.conclusions && report.conclusions.length > 0)) && (
+          <div className="grid grid-cols-1 gap-0 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border-muted)]">
+            {/* Measured Facts */}
+            <div className="px-3.5 py-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                  {isZh ? '实测数据 (Facts)' : 'Measured Facts'}
+                </span>
+                <Badge variant="neutral" mono>
+                  {report.facts?.length ?? 0}
+                </Badge>
+              </div>
+              {report.facts && report.facts.length > 0 ? (
+                <div className="divide-y divide-[var(--border-muted)] rounded-[4px] border border-[var(--border-muted)] bg-[var(--bg-inset)]">
+                  {report.facts.map((fact) => (
+                    <div
+                      key={fact.id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[12px]"
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <Badge variant="default" mono>
+                          {fact.category}
+                        </Badge>
+                        <span className="truncate text-[var(--text-secondary)]">{fact.metric}</span>
+                      </div>
+                      <MonoText size="xs" className="shrink-0">
+                        {fact.value === null || fact.value === undefined
+                          ? '—'
+                          : typeof fact.value === 'boolean'
+                            ? fact.value
+                              ? 'true'
+                              : 'false'
+                            : `${fact.value}${fact.unit ? ` ${fact.unit}` : ''}`}
+                      </MonoText>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[12px] text-[var(--text-muted)]">—</div>
+              )}
+            </div>
+
+            {/* Inferred Conclusions */}
+            <div className="px-3.5 py-2.5 space-y-2 bg-[var(--bg-subtle)]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                  {isZh ? '推断结论 (Conclusions)' : 'Inferred Conclusions'}
+                </span>
+                <Badge variant="accent" mono>
+                  {report.conclusions?.length ?? 0}
+                </Badge>
+              </div>
+              {report.conclusions && report.conclusions.length > 0 ? (
+                <div className="space-y-1.5">
+                  {report.conclusions.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-2 space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <StatusDot
+                          size="sm"
+                          tone={
+                            item.severity === 'error'
+                              ? 'danger'
+                              : item.severity === 'warn'
+                                ? 'warn'
+                                : 'ok'
+                          }
+                          label={item.summary}
+                        />
+                        <Badge variant="neutral" mono>
+                          {isZh ? '置信度' : 'conf'}: {item.confidence}
+                        </Badge>
+                      </div>
+                      {item.recommendation && (
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          {item.recommendation}
+                        </div>
+                      )}
+                      {item.basisFactIds.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                          <span className="text-[10px] text-[var(--text-muted)]">
+                            {isZh ? '依据' : 'Basis'}:
+                          </span>
+                          {item.basisFactIds.map((fid) => (
+                            <MonoText
+                              key={fid}
+                              size="xs"
+                              muted
+                              className="rounded-[3px] border border-[var(--border-muted)] bg-[var(--bg-inset)] px-1"
+                            >
+                              {fid}
+                            </MonoText>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[12px] text-[var(--text-muted)]">—</div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Actionable recommendations */}
         {recommendations.length > 0 && (
           <div className="px-3.5 py-2.5 bg-[var(--bg-subtle)] space-y-1">

@@ -118,15 +118,13 @@ export function classifyConfigDiff(
     p.startsWith('config.lite.routes.') ||
     p.startsWith('config.lite.routes[');
 
-  const isExtraListenersPath = (p: string) =>
+  const isExtraPath = (p: string) =>
     p === 'extra' ||
-    p === 'extra.listeners' ||
-    p.startsWith('extra.listeners.') ||
-    p.startsWith('extra.listeners[');
+    p.startsWith('extra.');
 
-  const allUnderExtraListeners = changedPaths.every(isExtraListenersPath);
+  const allUnderExtra = changedPaths.every(isExtraPath);
 
-  if (allUnderExtraListeners) {
+  if (allUnderExtra) {
     return {
       changed: true,
       hotReloadable: true,
@@ -134,13 +132,13 @@ export function classifyConfigDiff(
       canSyncServersViaRpc: false,
       changedPaths,
       reasons: [
-        'Only extra.listeners changed — Gate Extra hot-reloads listener changes without affecting other listeners',
+        'Only extra.* changed — Gate Extra hot-reloads listener, routing, HA, and security changes without affecting active connections',
       ],
     };
   }
 
   const allUnderLiteRoutesOrExtra = changedPaths.every(
-    (p) => isLiteRoutesPath(p) || isExtraListenersPath(p),
+    (p) => isLiteRoutesPath(p) || isExtraPath(p),
   );
 
   if (oldLite && newLite && allUnderLiteRoutesOrExtra) {
@@ -174,7 +172,7 @@ export function classifyConfigDiff(
   }
 
   const restartPaths = changedPaths.filter((p) => {
-    if (isExtraListenersPath(p)) return false;
+    if (isExtraPath(p)) return false;
     if (oldLite && isLiteRoutesPath(p)) {
       return false;
     }

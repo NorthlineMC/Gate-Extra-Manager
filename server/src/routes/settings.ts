@@ -2,13 +2,16 @@ import {
   DEFAULT_GATE_API_BIND,
   ERROR_CODES,
   detectBinaryRequestSchema,
+  gateExtraConfigSchema,
   installBinaryRequestSchema,
   managerSettingsUpdateSchema,
   parseHostPort,
   switchKernelRequestSchema,
+  type GateExtraConfig,
   type GateSettingsUpdateRequest,
 } from '@gate-manager/shared';
 import type { FastifyInstance } from 'fastify';
+import type { AuditStore } from '../services/audit-store.js';
 import {
   detectGateBinary,
   getKernelInventory,
@@ -22,6 +25,7 @@ import { AppError, ok, parseOrThrow } from '../utils/errors.js';
 export async function registerSettingsRoutes(
   app: FastifyInstance,
   runtimeManager: RuntimeManager,
+  auditStore?: AuditStore,
 ): Promise<void> {
   const { configStore } = runtimeManager;
 
@@ -52,6 +56,7 @@ export async function registerSettingsRoutes(
       };
     }
 
+    const actor = request.authSession?.user.username ?? 'admin';
     const adapter = runtimeManager.getAdapter();
     const { settings, saved } = await configStore.updateGateSettings(
       patch,
@@ -59,8 +64,65 @@ export async function registerSettingsRoutes(
     );
     const apply = await adapter.onConfigSaved(saved.parsed, saved.diff, patch.reload);
 
+    await auditStore?.record({
+      actor,
+      category: 'config',
+      action: 'config.gate_settings_update',
+      nodeId: 'local',
+      outcome: 'success',
+      detail: `reloaded=${apply.reloaded}, restartRequired=${apply.restartRequired}`,
+    });
+
     return ok({
       ...settings,
+      reloaded: apply.reloaded,
+      hotReloadable: apply.hotReloadable,
+      restartRequired: apply.restartRequired,
+    });
+  });
+
+  app.get('/api/v1/settings/extra', async () => {
+    const extra = await configStore.getExtraConfig();
+    return ok(extra);
+  });
+
+  app.put('/api/v1/settings/extra', async (request) => {
+    const actor = request.authSession?.user.username ?? 'admin';
+    const rawBody = request.body;
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      throw new AppError(
+        400,
+        ERROR_CODES.INVALID_REQUEST,
+        'Expected JSON object for Gate Extra global settings.',
+      );
+    }
+    const { reload, ...rest } = rawBody as Record<string, unknown>;
+    const parsedExtra = parseOrThrow(gateExtraConfigSchema, rest) as Partial<
+      Omit<GateExtraConfig, 'listeners'>
+    >;
+
+    const adapter = runtimeManager.getAdapter();
+    const { extra, saved } = await configStore.updateExtraConfig(
+      parsedExtra,
+      adapter.getRunningConfig(),
+    );
+    const apply = await adapter.onConfigSaved(
+      saved.parsed,
+      saved.diff,
+      typeof reload === 'boolean' ? reload : undefined,
+    );
+
+    await auditStore?.record({
+      actor,
+      category: 'config',
+      action: 'config.extra_settings_update',
+      nodeId: 'local',
+      outcome: 'success',
+      detail: `Updated extra global sections (reloaded=${apply.reloaded})`,
+    });
+
+    return ok({
+      ...extra,
       reloaded: apply.reloaded,
       hotReloadable: apply.hotReloadable,
       restartRequired: apply.restartRequired,
@@ -72,6 +134,7 @@ export async function registerSettingsRoutes(
   });
 
   app.put('/api/v1/settings/manager', async (request) => {
+    const actor = request.authSession?.user.username ?? 'admin';
     const patch = parseOrThrow(managerSettingsUpdateSchema, request.body ?? {});
     const current = configStore.getStoredManagerSettings();
     const targetMode = patch.runtimeMode ?? current.runtimeMode;
@@ -83,6 +146,13 @@ export async function registerSettingsRoutes(
       patch.externalApiBind = DEFAULT_GATE_API_BIND;
     }
     const updated = await runtimeManager.updateManagerSettings(patch);
+    await auditStore?.record({
+      actor,
+      category: 'config',
+      action: 'config.manager_settings_update',
+      nodeId: 'local',
+      outcome: 'success',
+    });
     return ok(updated);
   });
 
@@ -110,6 +180,7 @@ export async function registerSettingsRoutes(
   });
 
   app.post('/api/v1/settings/manager/switch-kernel', async (request) => {
+    const actor = request.authSession?.user.username ?? 'admin';
     const body = parseOrThrow(switchKernelRequestSchema, request.body ?? {});
     const stored = configStore.getStoredManagerSettings();
     const inventory = await getKernelInventory({
@@ -135,6 +206,15 @@ export async function registerSettingsRoutes(
       'manager',
       `Switched active proxy kernel to ${body.kernel} (${target.path})`,
     );
+    await auditStore?.record({
+      actor,
+      category: 'runtime',
+      action: 'runtime.kernel_switch',
+      target: body.kernel,
+      nodeId: 'local',
+      outcome: 'success',
+      detail: `Switched active proxy kernel to ${body.kernel}`,
+    });
 
     const updated = await getKernelInventory({
       binDir: configStore.binDir,
@@ -145,6 +225,7 @@ export async function registerSettingsRoutes(
   });
 
   app.post('/api/v1/settings/manager/install-binary', async (request) => {
+    const actor = request.authSession?.user.username ?? 'admin';
     const body = parseOrThrow(installBinaryRequestSchema, request.body ?? {});
     const log = (msg: string) => runtimeManager.logBuffer.emit('INFO', 'manager', msg);
     const installed =
@@ -183,6 +264,16 @@ export async function registerSettingsRoutes(
 
     await runtimeManager.updateManagerSettings({
       gateBinaryPath: installed.path,
+    });
+
+    await auditStore?.record({
+      actor,
+      category: 'runtime',
+      action: 'runtime.kernel_install',
+      target: body.kernel ?? 'official',
+      nodeId: 'local',
+      outcome: 'success',
+      detail: `Installed ${body.kernel ?? 'official'} (${installed.version})`,
     });
 
     return ok(installed);

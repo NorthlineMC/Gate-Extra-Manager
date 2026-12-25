@@ -1,3 +1,17 @@
+import type {
+  DrainStateResponse,
+  DrainUpdateRequest,
+  ExtraBackendsHealthResponse,
+  InsightsConnectionsResponse,
+  InsightsHistoryResponse,
+  InsightsOverviewResponse,
+  InsightsRange,
+  NetworkDiagnosticReport,
+  RouteBenchmarkRequest,
+  RouteBenchmarkResponse,
+  SecurityEventsResponse,
+} from '@gate-manager/shared';
+
 export interface GateRpcStatusResponse {
   version?: string;
   mode?: 'PROXY_MODE_CLASSIC' | 'PROXY_MODE_LITE' | string;
@@ -103,8 +117,8 @@ export class GateRpcError extends Error {
   }
 }
 
-function normalizeApiBaseUrl(apiBind: string): string {
-  let normalized = apiBind.trim();
+export function normalizeApiBaseUrl(apiBind: string): string {
+  const normalized = apiBind.trim();
   const schemeMatch = /^(https?:\/\/)(.*)$/i.exec(normalized);
   const scheme = schemeMatch ? schemeMatch[1].toLowerCase() : 'http://';
   let hostPort = schemeMatch ? schemeMatch[2] : normalized;
@@ -121,26 +135,38 @@ function normalizeApiBaseUrl(apiBind: string): string {
 }
 
 /**
- * ConnectRPC HTTP/1.1 JSON client for Minekube Gate's built-in `minekube.gate.v1.GateService`.
+ * ConnectRPC HTTP/1.1 JSON + Gate Extra `/extra/v1/*` client.
  */
 export class GateRpcClient {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
+  private readonly authToken: string;
 
-  constructor(apiBind: string, timeoutMs = 4000) {
+  constructor(apiBind: string, timeoutMs = 4000, authToken?: string) {
     this.baseUrl = normalizeApiBaseUrl(apiBind);
     this.timeoutMs = timeoutMs;
+    this.authToken = authToken?.trim() ?? '';
+  }
+
+  private buildHeaders(extra: Record<string, string> = {}): Record<string, string> {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      ...extra,
+    };
+    if (this.authToken) {
+      headers.Authorization = `Bearer ${this.authToken}`;
+    }
+    return headers;
   }
 
   private async call<TRes>(method: string, body: Record<string, unknown> = {}): Promise<TRes> {
     const url = `${this.baseUrl}/minekube.gate.v1.GateService/${method}`;
     const response = await fetch(url, {
       method: 'POST',
-      headers: {
+      headers: this.buildHeaders({
         'Content-Type': 'application/json',
-        Accept: 'application/json',
         'Connect-Protocol-Version': '1',
-      },
+      }),
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(this.timeoutMs),
     });
@@ -165,6 +191,45 @@ export class GateRpcClient {
     }
 
     return json as TRes;
+  }
+
+  private async extraFetch<TRes>(
+    method: 'GET' | 'POST',
+    endpointPath: string,
+    body?: unknown,
+    timeoutMs?: number,
+  ): Promise<TRes> {
+    const url = `${this.baseUrl}${endpointPath}`;
+    const headers = this.buildHeaders(
+      method === 'POST' ? { 'Content-Type': 'application/json' } : {},
+    );
+    const response = await fetch(url, {
+      method,
+      headers,
+      ...(method === 'POST' && body !== undefined ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(timeoutMs ?? this.timeoutMs),
+    });
+
+    const text = await response.text();
+    let json: Record<string, unknown> = {};
+    if (text) {
+      try {
+        json = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        // non-JSON response
+      }
+    }
+
+    if (!response.ok) {
+      const code = typeof json.code === 'string' ? json.code : `http_${response.status}`;
+      const message =
+        typeof json.message === 'string'
+          ? json.message
+          : text || `Gate Extra ${endpointPath} failed with HTTP ${response.status}`;
+      throw new GateRpcError(code, message, response.status);
+    }
+
+    return json as unknown as TRes;
   }
 
   public getStatus(): Promise<GateRpcStatusResponse> {
@@ -230,78 +295,82 @@ export class GateRpcClient {
    * Gate Extra native runtime listener inspection endpoint (`GET /extra/v1/listeners`).
    * Throws `GateRpcError` (typically `http_404`) when talking to stock Minekube Gate.
    */
-  public async getExtraListeners(): Promise<GateExtraListenersResponse> {
-    const url = `${this.baseUrl}/extra/v1/listeners`;
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-      },
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
-
-    const text = await response.text();
-    let json: Record<string, unknown> = {};
-    if (text) {
-      try {
-        json = JSON.parse(text) as Record<string, unknown>;
-      } catch {
-        // non-JSON response
-      }
-    }
-
-    if (!response.ok) {
-      const code = typeof json.code === 'string' ? json.code : `http_${response.status}`;
-      const message =
-        typeof json.message === 'string'
-          ? json.message
-          : text || `Gate Extra /extra/v1/listeners failed with HTTP ${response.status}`;
-      throw new GateRpcError(code, message, response.status);
-    }
-
-    return json as unknown as GateExtraListenersResponse;
+  public getExtraListeners(): Promise<GateExtraListenersResponse> {
+    return this.extraFetch<GateExtraListenersResponse>('GET', '/extra/v1/listeners');
   }
 
   /**
    * Gate Extra native segmented network diagnostics endpoint (`POST /extra/v1/diagnostics`).
    */
-  public async runExtraDiagnostics(req: {
+  public runExtraDiagnostics(req: {
     target: string;
     listen?: string;
     virtualHost?: string;
     hypixelOptimization?: boolean;
     samples?: number;
-  }): Promise<import('@gate-manager/shared').NetworkDiagnosticReport> {
-    const url = `${this.baseUrl}/extra/v1/diagnostics`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(req),
-      signal: AbortSignal.timeout(15000),
-    });
+  }): Promise<NetworkDiagnosticReport> {
+    return this.extraFetch<NetworkDiagnosticReport>('POST', '/extra/v1/diagnostics', req, 15000);
+  }
 
-    const text = await response.text();
-    let json: Record<string, unknown> = {};
-    if (text) {
-      try {
-        json = JSON.parse(text) as Record<string, unknown>;
-      } catch {
-        // non-JSON response
-      }
-    }
+  /**
+   * Gate Extra network insights overview (`GET /extra/v1/insights/overview`).
+   */
+  public getInsightsOverview(): Promise<InsightsOverviewResponse> {
+    return this.extraFetch<InsightsOverviewResponse>('GET', '/extra/v1/insights/overview');
+  }
 
-    if (!response.ok) {
-      const code = typeof json.code === 'string' ? json.code : `http_${response.status}`;
-      const message =
-        typeof json.message === 'string'
-          ? json.message
-          : text || `Gate Extra /extra/v1/diagnostics failed with HTTP ${response.status}`;
-      throw new GateRpcError(code, message, response.status);
-    }
+  /**
+   * Gate Extra active connection insights (`GET /extra/v1/insights/connections`).
+   */
+  public getInsightsConnections(): Promise<InsightsConnectionsResponse> {
+    return this.extraFetch<InsightsConnectionsResponse>('GET', '/extra/v1/insights/connections');
+  }
 
-    return json as unknown as import('@gate-manager/shared').NetworkDiagnosticReport;
+  /**
+   * Gate Extra historical insights (`GET /extra/v1/insights/history?range=...`).
+   */
+  public getInsightsHistory(range: InsightsRange = '15m'): Promise<InsightsHistoryResponse> {
+    const qs = encodeURIComponent(range);
+    return this.extraFetch<InsightsHistoryResponse>('GET', `/extra/v1/insights/history?range=${qs}`);
+  }
+
+  /**
+   * Gate Extra routing benchmark (`POST /extra/v1/routing/benchmark`).
+   */
+  public runRoutingBenchmark(req: RouteBenchmarkRequest): Promise<RouteBenchmarkResponse> {
+    return this.extraFetch<RouteBenchmarkResponse>(
+      'POST',
+      '/extra/v1/routing/benchmark',
+      req,
+      20000,
+    );
+  }
+
+  /**
+   * Gate Extra backend health status (`GET /extra/v1/health/backends`).
+   */
+  public getExtraBackendsHealth(): Promise<ExtraBackendsHealthResponse> {
+    return this.extraFetch<ExtraBackendsHealthResponse>('GET', '/extra/v1/health/backends');
+  }
+
+  /**
+   * Gate Extra connection draining state (`GET /extra/v1/draining`).
+   */
+  public getDrainingState(): Promise<DrainStateResponse> {
+    return this.extraFetch<DrainStateResponse>('GET', '/extra/v1/draining');
+  }
+
+  /**
+   * Gate Extra toggle connection draining (`POST /extra/v1/draining`).
+   */
+  public setDrainingState(req: DrainUpdateRequest): Promise<DrainStateResponse> {
+    return this.extraFetch<DrainStateResponse>('POST', '/extra/v1/draining', req);
+  }
+
+  /**
+   * Gate Extra security events (`GET /extra/v1/security/events`).
+   */
+  public getSecurityEvents(): Promise<SecurityEventsResponse> {
+    return this.extraFetch<SecurityEventsResponse>('GET', '/extra/v1/security/events');
   }
 }

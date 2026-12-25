@@ -228,19 +228,22 @@ export class LiveRuntimeAdapter implements IGateRuntimeAdapter {
 
   private getRpcClient(cfg?: GateConfig | null): GateRpcClient | null {
     const settings = this.configStore.getStoredManagerSettings();
+    const effective = cfg ?? this.runningConfig;
+    const apiAuth = effective?.extra?.apiAuth;
+    const authToken = apiAuth?.enabled && apiAuth.token ? apiAuth.token : undefined;
+
     if (settings.runtimeMode === 'external') {
       const bind =
         settings.externalApiBind.trim() ||
         cfg?.api?.bind ||
         this.runningConfig?.api?.bind ||
         DEFAULT_GATE_API_BIND;
-      return new GateRpcClient(bind, 3500);
+      return new GateRpcClient(bind, 3500, authToken);
     }
 
-    const effective = cfg ?? this.runningConfig;
     if (!effective?.api?.enabled) return null;
     const bind = effective.api.bind ?? DEFAULT_GATE_API_BIND;
-    return new GateRpcClient(bind, 3500);
+    return new GateRpcClient(bind, 3500, authToken);
   }
 
   private applyRpcStatus(st: GateRpcStatusResponse): void {

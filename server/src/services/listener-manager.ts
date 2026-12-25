@@ -176,13 +176,25 @@ function canonicalGroupSignature(lines: ProxyLine[]): string {
     listen: formatListenAddress(l.listenHost, l.listenPort),
     hosts: normalizeHostsForLine(l),
     target: formatListenAddress(l.targetHost, l.targetPort),
+    backupBackends: l.backupBackends ?? [],
+    weights: l.weights ?? [],
     strategy: l.strategy || 'sequential',
     proxyProtocol: Boolean(l.proxyProtocol),
+    proxyProtocolMode: l.proxyProtocolMode ?? '',
     tcpShieldRealIP: Boolean(l.tcpShieldRealIP),
     modifyVirtualHost: Boolean(l.modifyVirtualHost),
     hypixelOptimization: Boolean(l.hypixelOptimization),
+    preserveHandshakeSuffix: l.preserveHandshakeSuffix ?? true,
     cachePingTTL: l.cachePingTTL?.trim() || '5s',
     fallback: canonicalFallback(l.fallback),
+    outbound: l.outbound ?? '',
+    outbounds: l.outbounds ?? [],
+    outboundStrategy: l.outboundStrategy ?? '',
+    resolveSRV: Boolean(l.resolveSRV),
+    dnsTTL: l.dnsTTL?.trim() || '',
+    healthCheck: l.healthCheck ?? null,
+    maintenance: l.maintenance ?? null,
+    statusOverride: l.statusOverride ?? null,
   }));
   return JSON.stringify(ordered);
 }
@@ -304,6 +316,42 @@ export function buildGateExtraListenersConfig(lines: ProxyLine[]): Array<Record<
       hypixelOptimization: Boolean(line.hypixelOptimization),
       cachePingTTL: line.cachePingTTL?.trim() || '10s',
     };
+    if (line.proxyProtocolMode !== undefined) {
+      item.proxyProtocolMode = line.hypixelOptimization ? 'off' : line.proxyProtocolMode;
+    }
+    if (line.preserveHandshakeSuffix !== undefined) {
+      item.preserveHandshakeSuffix = Boolean(line.preserveHandshakeSuffix);
+    }
+    if (line.backupBackends && line.backupBackends.length > 0) {
+      item.backupBackends = line.backupBackends.map((b) => b.trim()).filter(Boolean);
+    }
+    if (line.weights && line.weights.length > 0) {
+      item.weights = [...line.weights];
+    }
+    if (line.outbound && line.outbound.trim()) {
+      item.outbound = line.outbound.trim();
+    }
+    if (line.outbounds && line.outbounds.length > 0) {
+      item.outbounds = line.outbounds.map((o) => o.trim()).filter(Boolean);
+    }
+    if (line.outboundStrategy) {
+      item.outboundStrategy = line.outboundStrategy;
+    }
+    if (line.resolveSRV !== undefined) {
+      item.resolveSRV = Boolean(line.resolveSRV);
+    }
+    if (line.dnsTTL && line.dnsTTL.trim()) {
+      item.dnsTTL = line.dnsTTL.trim();
+    }
+    if (line.healthCheck) {
+      item.healthCheck = line.healthCheck;
+    }
+    if (line.maintenance) {
+      item.maintenance = line.maintenance;
+    }
+    if (line.statusOverride) {
+      item.statusOverride = line.statusOverride;
+    }
     const fb = canonicalFallback(line.fallback);
     if (fb) {
       item.fallback = fb;
@@ -1250,6 +1298,7 @@ export class ListenerManager {
       targetPort: line.targetPort,
       ...(line.strategy !== undefined ? { strategy: line.strategy } : {}),
       ...(line.proxyProtocol !== undefined ? { proxyProtocol: Boolean(line.proxyProtocol) } : {}),
+      ...(line.proxyProtocolMode !== undefined ? { proxyProtocolMode: line.proxyProtocolMode } : {}),
       ...(line.tcpShieldRealIP !== undefined
         ? { tcpShieldRealIP: Boolean(line.tcpShieldRealIP) }
         : {}),
@@ -1259,8 +1308,21 @@ export class ListenerManager {
       ...(line.hypixelOptimization !== undefined
         ? { hypixelOptimization: Boolean(line.hypixelOptimization) }
         : {}),
+      ...(line.preserveHandshakeSuffix !== undefined
+        ? { preserveHandshakeSuffix: Boolean(line.preserveHandshakeSuffix) }
+        : {}),
       ...(line.cachePingTTL !== undefined ? { cachePingTTL: line.cachePingTTL } : {}),
       ...(line.fallback !== undefined ? { fallback: line.fallback } : {}),
+      ...(line.outbound !== undefined ? { outbound: line.outbound } : {}),
+      ...(line.outbounds !== undefined ? { outbounds: [...line.outbounds] } : {}),
+      ...(line.outboundStrategy !== undefined ? { outboundStrategy: line.outboundStrategy } : {}),
+      ...(line.resolveSRV !== undefined ? { resolveSRV: Boolean(line.resolveSRV) } : {}),
+      ...(line.dnsTTL !== undefined ? { dnsTTL: line.dnsTTL } : {}),
+      ...(line.backupBackends !== undefined ? { backupBackends: [...line.backupBackends] } : {}),
+      ...(line.weights !== undefined ? { weights: [...line.weights] } : {}),
+      ...(line.healthCheck !== undefined ? { healthCheck: line.healthCheck } : {}),
+      ...(line.maintenance !== undefined ? { maintenance: line.maintenance } : {}),
+      ...(line.statusOverride !== undefined ? { statusOverride: line.statusOverride } : {}),
       updatedAt: line.updatedAt ?? new Date().toISOString(),
     };
   }
@@ -1750,14 +1812,23 @@ export class ListenerManager {
    * POST /extra/v1/diagnostics when running, otherwise falls back cleanly
    * to real host-side DNS/SRV/TCP/SLP probing.
    */
-  public async runDiagnostics(req: NetworkDiagnosticRequest): Promise<NetworkDiagnosticReport> {
+  public async runDiagnostics(
+    req: NetworkDiagnosticRequest,
+    remoteClient?: GateRpcClient | null,
+  ): Promise<NetworkDiagnosticReport> {
+    if (remoteClient) {
+      return remoteClient.runExtraDiagnostics(req);
+    }
+
     const raw = await this.configStore.readRaw().catch(() => null);
     const apiBind = raw?.parsed.api?.bind || '127.0.0.1:9090';
+    const apiAuth = raw?.parsed.extra?.apiAuth;
+    const authToken = apiAuth?.enabled && apiAuth.token ? apiAuth.token : undefined;
     const status = await this.adapter.getStatus().catch(() => null);
 
     if (status?.runtimeState === 'running' && status.gateApi.connected) {
       try {
-        const rpc = new GateRpcClient(status.gateApi.bind || apiBind, 15000);
+        const rpc = new GateRpcClient(status.gateApi.bind || apiBind, 15000, authToken);
         return await rpc.runExtraDiagnostics(req);
       } catch {
         // Fall back to host-side diagnostics (e.g. stock Gate without /extra/v1/diagnostics)

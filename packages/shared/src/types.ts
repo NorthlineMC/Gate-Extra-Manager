@@ -1,8 +1,17 @@
 import type {
   ApiErrorCode,
+  AuditCategory,
+  HealthCheckMode,
+  InsightsRange,
+  IpFamily,
   ListenerEngine,
+  NodeConnectionStatus,
+  NodeKind,
+  OutboundSelectionStrategy,
+  OutboundType,
   PortRole,
   ProxyLineMode,
+  ProxyProtocolMode,
   SetupInstallGateMode,
 } from './constants.js';
 
@@ -25,7 +34,8 @@ export type LiteStrategy =
   | 'random'
   | 'round-robin'
   | 'least-connections'
-  | 'lowest-latency';
+  | 'lowest-latency'
+  | 'weighted';
 export type BackendHealthStatus = 'online' | 'degraded' | 'offline' | 'unknown';
 export type MetricsRange = '15m' | '1h' | '6h' | '24h';
 export type MessageDeliveryType = 'chat' | 'actionbar';
@@ -886,11 +896,23 @@ export interface ProxyLineInput {
   targetPort: number;
   strategy?: LiteStrategy | '';
   proxyProtocol?: boolean;
+  proxyProtocolMode?: ProxyProtocolMode;
   tcpShieldRealIP?: boolean;
   modifyVirtualHost?: boolean;
   hypixelOptimization?: boolean;
+  preserveHandshakeSuffix?: boolean;
   cachePingTTL?: string;
   fallback?: LiteFallbackStatus | null;
+  outbound?: string;
+  outbounds?: string[];
+  outboundStrategy?: OutboundSelectionStrategy;
+  resolveSRV?: boolean;
+  dnsTTL?: string;
+  backupBackends?: string[];
+  weights?: number[];
+  healthCheck?: GateExtraHealthCheckConfig | null;
+  maintenance?: GateExtraMaintenanceConfig | null;
+  statusOverride?: GateExtraStatusOverrideConfig | null;
 }
 
 export interface ProxyLine extends ProxyLineInput {
@@ -1013,6 +1035,25 @@ export interface TCPKernelInfo {
   sendQueueBytes?: number | null;
 }
 
+export interface DiagnosticFact {
+  id: string;
+  category: 'dns' | 'proxy' | 'target' | 'tcp' | 'slp' | 'traffic';
+  metric: string;
+  value: string | number | boolean | null;
+  unit?: string;
+  measuredAt: string;
+  source: 'measured';
+}
+
+export interface DiagnosticConclusion {
+  id: string;
+  severity: 'info' | 'warn' | 'error';
+  confidence: 'high' | 'medium' | 'low';
+  summary: string;
+  basisFactIds: string[];
+  recommendation?: string;
+}
+
 export interface NetworkDiagnosticReport {
   source: 'gate_extra' | 'manager_host';
   os: string;
@@ -1028,6 +1069,8 @@ export interface NetworkDiagnosticReport {
   };
   verdict: 'healthy' | 'degraded' | 'congested' | 'unreachable';
   recommendations: string[];
+  facts?: DiagnosticFact[];
+  conclusions?: DiagnosticConclusion[];
 }
 
 export interface QuickForwardResponse {
@@ -1048,6 +1091,85 @@ export interface QuickForwardResponse {
 // Gate Extra Multi-Listener YAML & Runtime Inspect Contract
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Gate Extra Advanced Routing, HA, Security, Insights & Multi-Node Contracts
+// ---------------------------------------------------------------------------
+
+export interface GateExtraOutboundConfig {
+  name: string;
+  type: OutboundType;
+  address?: string;
+  username?: string;
+  password?: string;
+  bindAddress?: string;
+  bindInterface?: string;
+  ipFamily?: IpFamily;
+  dialTimeout?: string | number;
+  priority?: number;
+}
+
+export interface GateExtraHealthCheckConfig {
+  enabled?: boolean;
+  mode?: HealthCheckMode;
+  interval?: string | number;
+  timeout?: string | number;
+  unhealthyThreshold?: number;
+  healthyThreshold?: number;
+}
+
+export interface GateExtraMaintenanceConfig {
+  enabled?: boolean;
+  motd?: string;
+  versionName?: string;
+  favicon?: string;
+  disconnectMessage?: string;
+}
+
+export interface GateExtraStatusOverrideConfig {
+  enabled?: boolean;
+  motd?: string;
+  versionName?: string;
+  protocol?: number;
+  maxPlayers?: number;
+  onlinePlayers?: number;
+  favicon?: string;
+}
+
+export interface GateExtraRateLimitRule {
+  enabled?: boolean;
+  ratePerSec?: number;
+  burst?: number;
+}
+
+export interface GateExtraAnomalyDetectionConfig {
+  enabled?: boolean;
+  burstThresholdPerSec?: number;
+  handshakeFailThreshold?: number;
+  autoBanDuration?: string | number;
+}
+
+export interface GateExtraLoopProtectionConfig {
+  enabled?: boolean;
+  maxHops?: number;
+}
+
+export interface GateExtraSecurityConfig {
+  allowList?: string[];
+  denyList?: string[];
+  maxConnectionsPerIP?: number;
+  newConnRateLimit?: GateExtraRateLimitRule;
+  slpRateLimit?: GateExtraRateLimitRule;
+  handshakeTimeout?: string | number;
+  anomalyDetection?: GateExtraAnomalyDetectionConfig;
+  loopProtection?: GateExtraLoopProtectionConfig;
+}
+
+export interface GateExtraApiAuthConfig {
+  enabled?: boolean;
+  token?: string;
+  allowLoopbackWithoutAuth?: boolean;
+}
+
 export interface GateExtraListenerConfig {
   id: string;
   name?: string;
@@ -1055,17 +1177,274 @@ export interface GateExtraListenerConfig {
   listen: string;
   hosts?: string | string[];
   backend: string | string[];
+  backupBackends?: string[];
+  weights?: number[];
   strategy?: LiteStrategy | '';
   proxyProtocol?: boolean;
+  proxyProtocolMode?: ProxyProtocolMode;
   tcpShieldRealIP?: boolean;
   modifyVirtualHost?: boolean;
   hypixelOptimization?: boolean;
+  preserveHandshakeSuffix?: boolean;
   cachePingTTL?: string | number;
   fallback?: LiteFallbackStatus | null;
+  outbound?: string;
+  outbounds?: string[];
+  outboundStrategy?: OutboundSelectionStrategy;
+  resolveSRV?: boolean;
+  dnsTTL?: string | number;
+  healthCheck?: GateExtraHealthCheckConfig | null;
+  maintenance?: GateExtraMaintenanceConfig | null;
+  statusOverride?: GateExtraStatusOverrideConfig | null;
 }
 
 export interface GateExtraConfig {
   listeners?: GateExtraListenerConfig[];
+  outbounds?: GateExtraOutboundConfig[];
+  healthCheck?: GateExtraHealthCheckConfig;
+  maintenance?: GateExtraMaintenanceConfig;
+  drainTimeout?: string | number;
+  security?: GateExtraSecurityConfig;
+  apiAuth?: GateExtraApiAuthConfig;
+}
+
+// Network Insights (/extra/v1/insights/* & /api/v1/insights/*)
+export interface TcpSegmentMetrics {
+  kernelSupported: boolean;
+  rttMs: number | null;
+  rttVarMs: number | null;
+  retransmits: number | null;
+  totalRetrans: number | null;
+  retransmitRatePct: number | null;
+  sendQueueBytes: number | null;
+  recvQueueBytes: number | null;
+  sndCwnd: number | null;
+}
+
+export interface InsightsOverviewResponse {
+  timestamp: string;
+  uptimeSeconds: number;
+  activeConnections: number;
+  totalConnections: number;
+  ingressBytesPerSec: number;
+  egressBytesPerSec: number;
+  totalIngressBytes: number;
+  totalEgressBytes: number;
+  avgDialLatencyMs: number | null;
+  avgClientRttMs: number | null;
+  avgBackendRttMs: number | null;
+  avgJitterMs: number | null;
+  retransmitRatePct: number | null;
+  disconnectReasons: Record<string, number>;
+  draining: boolean;
+  maintenance: boolean;
+  securityBlockedTotal: number;
+  anomalyCount: number;
+}
+
+export interface ActiveConnectionInsight {
+  id: string;
+  listenerId: string;
+  listenAddr: string;
+  clientAddr: string;
+  virtualHost: string;
+  backendAddr: string;
+  outbound: string;
+  protocol: number;
+  state: 'handshaking' | 'forwarding' | 'closing';
+  connectedAt: string;
+  durationMs: number;
+  dialLatencyMs: number | null;
+  ingressBytes: number;
+  egressBytes: number;
+  clientTcp: TcpSegmentMetrics;
+  backendTcp: TcpSegmentMetrics;
+  disconnectReason?: string;
+}
+
+export interface InsightsConnectionsResponse {
+  timestamp: string;
+  total: number;
+  connections: ActiveConnectionInsight[];
+}
+
+export interface InsightsHistoryPoint {
+  timestamp: string;
+  activeConnections: number;
+  ingressBytesPerSec: number;
+  egressBytesPerSec: number;
+  avgClientRttMs: number | null;
+  avgBackendRttMs: number | null;
+  avgDialLatencyMs: number | null;
+  retransmitRatePct: number | null;
+  securityBlockedDelta: number;
+}
+
+export interface InsightsHistoryResponse {
+  range: InsightsRange;
+  intervalSeconds: number;
+  points: InsightsHistoryPoint[];
+}
+
+// Route Benchmark (/extra/v1/routing/benchmark & /api/v1/routing/benchmark)
+export interface RouteBenchmarkRequest {
+  target: string;
+  outbounds?: string[];
+  samples?: number;
+  virtualHost?: string;
+  resolveSRV?: boolean;
+}
+
+export interface RouteBenchmarkCandidateResult {
+  outbound: string;
+  outboundType: OutboundType;
+  backend: string;
+  dialedAddr: string;
+  reachable: boolean;
+  samples: number;
+  succeeded: number;
+  failed: number;
+  lossPercent: number;
+  tcpMinMs: number | null;
+  tcpAvgMs: number | null;
+  tcpMaxMs: number | null;
+  jitterMs: number | null;
+  slpAvgMs: number | null;
+  score: number;
+  recommended: boolean;
+  error?: string;
+}
+
+export interface RouteBenchmarkResponse {
+  checkedAt: string;
+  durationMs: number;
+  target: string;
+  recommendedOutbound: string | null;
+  candidates: RouteBenchmarkCandidateResult[];
+}
+
+// High Availability: Backend Health & Connection Draining
+export interface ExtraBackendHealthItem {
+  listenerId: string;
+  backend: string;
+  role: 'primary' | 'backup';
+  weight: number;
+  healthy: boolean;
+  status: BackendHealthStatus;
+  mode: HealthCheckMode;
+  latencyMs: number | null;
+  consecutiveFailures: number;
+  consecutiveSuccesses: number;
+  lastCheckedAt: string;
+  lastError?: string;
+}
+
+export interface ExtraBackendsHealthResponse {
+  timestamp: string;
+  backends: ExtraBackendHealthItem[];
+}
+
+export interface DrainStateResponse {
+  draining: boolean;
+  startedAt: string | null;
+  timeoutSeconds: number;
+  activeConnections: number;
+  reason?: string;
+}
+
+export interface DrainUpdateRequest {
+  draining: boolean;
+  timeoutSeconds?: number;
+  reason?: string;
+}
+
+// Security Events & Audit Logs
+export interface SecurityEventEntry {
+  id: string;
+  timestamp: string;
+  type:
+    | 'ip_denied'
+    | 'max_conns_exceeded'
+    | 'conn_rate_limited'
+    | 'slp_rate_limited'
+    | 'handshake_timeout'
+    | 'anomaly_detected'
+    | 'loop_detected'
+    | 'api_auth_failed';
+  remoteIp: string;
+  listenerId?: string;
+  detail: string;
+}
+
+export interface SecurityEventsResponse {
+  timestamp: string;
+  blockedTotal: number;
+  anomalyCount: number;
+  activeTempBans: Array<{ ip: string; expiresAt: string; reason: string }>;
+  events: SecurityEventEntry[];
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  actor: string;
+  category: AuditCategory;
+  action: string;
+  target?: string;
+  nodeId?: string;
+  outcome: 'success' | 'failure';
+  detail?: string;
+}
+
+export interface AuditLogQueryResponse {
+  total: number;
+  entries: AuditLogEntry[];
+}
+
+// Multi-Node Management (/api/v1/nodes/*)
+export interface NodeConfigInput {
+  name: string;
+  kind: NodeKind;
+  apiUrl: string;
+  authToken?: string;
+  tags?: string[];
+  enabled?: boolean;
+}
+
+export interface NodeSummary {
+  id: string;
+  name: string;
+  kind: NodeKind;
+  apiUrl: string;
+  hasAuthToken: boolean;
+  tags: string[];
+  enabled: boolean;
+  status: NodeConnectionStatus;
+  version: string | null;
+  engine: string | null;
+  activeConnections: number | null;
+  totalIngressBytes: number | null;
+  totalEgressBytes: number | null;
+  draining: boolean;
+  lastSeenAt: string | null;
+  reconnectAttempts: number;
+  lastError?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NodesListResponse {
+  nodes: NodeSummary[];
+}
+
+export interface NodeTestResult {
+  nodeId: string;
+  reachable: boolean;
+  authenticated: boolean;
+  latencyMs: number | null;
+  version: string | null;
+  engine: string | null;
+  error?: string;
 }
 
 export interface GateExtraRuntimeListenerLine {

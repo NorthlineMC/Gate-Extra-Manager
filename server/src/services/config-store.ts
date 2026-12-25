@@ -16,6 +16,7 @@ import {
   type ConfigBackupDetail,
   type ConfigDiffResult,
   type GateConfig,
+  type GateExtraConfig,
   type GateSettings,
   type GateSettingsUpdateRequest,
   type LiteRoute,
@@ -307,6 +308,122 @@ export class ConfigStore {
       yaml: nextYaml,
       parsed: parsedNext,
     };
+  }
+
+  /**
+   * Returns global `extra.*` sections (`outbounds`, `healthCheck`, `maintenance`,
+   * `security`, `apiAuth`, `drainTimeout`) with sensitive secrets masked.
+   */
+  public async getExtraConfig(): Promise<
+    Omit<GateExtraConfig, 'listeners'> & {
+      apiAuth?: {
+        enabled: boolean;
+        token: string;
+        tokenSet: boolean;
+        allowLoopbackWithoutAuth: boolean;
+      };
+    }
+  > {
+    const { parsed } = await this.readRaw();
+    const extra = parsed.extra ?? {};
+    const outbounds = (extra.outbounds ?? []).map((o) => ({
+      ...o,
+      ...(o.password ? { password: '' } : {}),
+    }));
+
+    return {
+      outbounds,
+      ...(extra.healthCheck ? { healthCheck: extra.healthCheck } : {}),
+      ...(extra.maintenance ? { maintenance: extra.maintenance } : {}),
+      ...(extra.drainTimeout !== undefined ? { drainTimeout: extra.drainTimeout } : {}),
+      ...(extra.security ? { security: extra.security } : {}),
+      apiAuth: {
+        enabled: Boolean(extra.apiAuth?.enabled),
+        token: '',
+        tokenSet: Boolean(extra.apiAuth?.token),
+        allowLoopbackWithoutAuth: extra.apiAuth?.allowLoopbackWithoutAuth !== false,
+      },
+    };
+  }
+
+  /**
+   * Syncs global `extra.{outbounds,healthCheck,maintenance,security,apiAuth,drainTimeout}`
+   * into `config.yml` (comment-preserving), respecting `SECRET_UNCHANGED_SENTINEL`.
+   */
+  public async updateExtraConfig(
+    patch: Partial<Omit<GateExtraConfig, 'listeners'>>,
+    runningConfig?: GateConfig | null,
+  ): Promise<{
+    extra: Awaited<ReturnType<ConfigStore['getExtraConfig']>>;
+    saved: SaveConfigResult;
+  }> {
+    const saved = await this.mutateDocument(
+      (doc, current) => {
+        const curExtra = current.extra ?? {};
+
+        if (patch.outbounds !== undefined) {
+          const existingByName = new Map(
+            (curExtra.outbounds ?? []).map((o) => [o.name, o]),
+          );
+          const resolvedOutbounds = patch.outbounds.map((o) => {
+            const copy = { ...o };
+            if (copy.password === SECRET_UNCHANGED_SENTINEL) {
+              const prev = existingByName.get(copy.name);
+              if (prev?.password) {
+                copy.password = prev.password;
+              } else {
+                delete copy.password;
+              }
+            }
+            return copy;
+          });
+          if (resolvedOutbounds.length > 0) {
+            doc.setIn(['extra', 'outbounds'], resolvedOutbounds);
+          } else {
+            doc.deleteIn(['extra', 'outbounds']);
+          }
+        }
+
+        if (patch.healthCheck !== undefined) {
+          doc.setIn(['extra', 'healthCheck'], patch.healthCheck);
+        }
+
+        if (patch.maintenance !== undefined) {
+          doc.setIn(['extra', 'maintenance'], patch.maintenance);
+        }
+
+        if (patch.drainTimeout !== undefined) {
+          if (String(patch.drainTimeout).trim() === '') {
+            doc.deleteIn(['extra', 'drainTimeout']);
+          } else {
+            doc.setIn(['extra', 'drainTimeout'], patch.drainTimeout);
+          }
+        }
+
+        if (patch.security !== undefined) {
+          doc.setIn(['extra', 'security'], patch.security);
+        }
+
+        if (patch.apiAuth !== undefined) {
+          const nextApiAuth = { ...patch.apiAuth };
+          if (nextApiAuth.token === SECRET_UNCHANGED_SENTINEL) {
+            if (curExtra.apiAuth?.token) {
+              nextApiAuth.token = curExtra.apiAuth.token;
+            } else {
+              delete nextApiAuth.token;
+            }
+          }
+          doc.setIn(['extra', 'apiAuth'], nextApiAuth);
+        }
+      },
+      {
+        backupNote: 'Updated Gate Extra global settings',
+        runningConfig,
+      },
+    );
+
+    const extra = await this.getExtraConfig();
+    return { extra, saved };
   }
 
   public getConfigPath(): string {

@@ -1,4 +1,5 @@
 import {
+  ERROR_CODES,
   classifyConfigDiff,
   createBackupRequestSchema,
   rollbackBackupRequestSchema,
@@ -11,8 +12,9 @@ import {
 } from '@gate-manager/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import type { AuditStore } from '../services/audit-store.js';
 import type { RuntimeManager } from '../services/runtime-manager.js';
-import { ok, parseOrThrow } from '../utils/errors.js';
+import { AppError, ok, parseOrThrow } from '../utils/errors.js';
 
 const configDiffRequestSchema = z.object({
   yaml: z.string(),
@@ -22,6 +24,7 @@ const configDiffRequestSchema = z.object({
 export async function registerConfigRoutes(
   app: FastifyInstance,
   runtimeManager: RuntimeManager,
+  auditStore?: AuditStore,
 ): Promise<void> {
   const { configStore, eventBus } = runtimeManager;
 
@@ -89,6 +92,7 @@ export async function registerConfigRoutes(
   });
 
   app.put('/api/v1/config/raw', async (request) => {
+    const actor = request.authSession?.user.username ?? 'admin';
     const body = parseOrThrow(saveRawConfigRequestSchema, request.body ?? {});
     const adapter = runtimeManager.getAdapter();
     const saved = await configStore.saveRaw(body.yaml, {
@@ -98,12 +102,47 @@ export async function registerConfigRoutes(
       runningConfig: adapter.getRunningConfig(),
     });
 
-    const apply = await adapter.onConfigSaved(saved.parsed, saved.diff, body.reload);
+    let apply: Awaited<ReturnType<typeof adapter.onConfigSaved>>;
+    try {
+      apply = await adapter.onConfigSaved(saved.parsed, saved.diff, body.reload);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      if (saved.backupId) {
+        await configStore
+          .rollbackBackup(saved.backupId, adapter.getRunningConfig())
+          .catch(() => undefined);
+      }
+      await auditStore?.record({
+        actor,
+        category: 'config',
+        action: 'config.auto_rollback',
+        target: saved.backupId || 'config.yml',
+        nodeId: 'local',
+        outcome: 'failure',
+        detail: `Auto-rolled back config.yml after apply error: ${reason}`,
+      });
+      throw new AppError(
+        502,
+        ERROR_CODES.GATE_UNAVAILABLE,
+        `Applying config.yml failed and was automatically rolled back to ${saved.backupId || 'previous snapshot'}: ${reason}`,
+        { rolledBackTo: saved.backupId || null },
+      );
+    }
 
     eventBus.emit('config', 'config.reloaded', {
       hash: saved.hash,
       modifiedAt: saved.modifiedAt,
       source: 'panel',
+    });
+
+    await auditStore?.record({
+      actor,
+      category: 'config',
+      action: 'config.save',
+      target: saved.backupId || 'config.yml',
+      nodeId: 'local',
+      outcome: 'success',
+      detail: `Saved config.yml (reloaded=${apply.reloaded}, restartRequired=${apply.restartRequired})`,
     });
 
     const response: SaveRawConfigResponse = {
@@ -130,14 +169,25 @@ export async function registerConfigRoutes(
   });
 
   app.post('/api/v1/config/backups', async (request, reply) => {
+    const actor = request.authSession?.user.username ?? 'admin';
     const body = parseOrThrow(createBackupRequestSchema, request.body ?? {});
     const created = await configStore.createBackup('manual', body.note);
+    await auditStore?.record({
+      actor,
+      category: 'config',
+      action: 'config.backup_create',
+      target: created.id,
+      nodeId: 'local',
+      outcome: 'success',
+      detail: body.note || 'Manual snapshot',
+    });
     return reply.status(201).send(ok(created));
   });
 
   app.post<{ Params: { id: string } }>(
     '/api/v1/config/backups/:id/rollback',
     async (request) => {
+      const actor = request.authSession?.user.username ?? 'admin';
       const body = parseOrThrow(rollbackBackupRequestSchema, request.body ?? {});
       const adapter = runtimeManager.getAdapter();
       const restored = await configStore.rollbackBackup(
@@ -160,6 +210,16 @@ export async function registerConfigRoutes(
         hash: restored.hash,
         modifiedAt: restored.modifiedAt,
         source: 'panel',
+      });
+
+      await auditStore?.record({
+        actor,
+        category: 'config',
+        action: 'config.rollback',
+        target: restored.restoredId,
+        nodeId: 'local',
+        outcome: 'success',
+        detail: `Restored snapshot ${restored.restoredId} (safety backup: ${restored.safetyBackupId})`,
       });
 
       const response: RollbackResponse = {

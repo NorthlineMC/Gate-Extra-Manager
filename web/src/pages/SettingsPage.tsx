@@ -42,6 +42,7 @@ import {
   Textarea,
   Th,
 } from '../components/ui/Primitives';
+import { SecurityAuditPanel } from '../components/SecurityAuditPanel';
 
 type SettingsTab =
   | 'core'
@@ -50,7 +51,8 @@ type SettingsTab =
   | 'connect'
   | 'integrations'
   | 'manager'
-  | 'security';
+  | 'security'
+  | 'audit';
 
 const TABS: Array<{ id: SettingsTab; labelKey: TranslationKey }> = [
   { id: 'core', labelKey: 'settings.tab.core' },
@@ -60,6 +62,7 @@ const TABS: Array<{ id: SettingsTab; labelKey: TranslationKey }> = [
   { id: 'integrations', labelKey: 'settings.tab.integrations' },
   { id: 'manager', labelKey: 'settings.tab.manager' },
   { id: 'security', labelKey: 'settings.tab.security' },
+  { id: 'audit', labelKey: 'settings.tab.audit' },
 ];
 
 function isBindPublic(bind: string | null | undefined): boolean {
@@ -2382,8 +2385,11 @@ export const SettingsPage: React.FC = () => {
           </div>
         )}
 
+        {/* TAB 8: Security Events & Audit Log */}
+        {activeTab === 'audit' && <SecurityAuditPanel />}
+
         {/* Sticky Save Bar for Gate & Manager Tabs */}
-        {activeTab !== 'security' && (
+        {activeTab !== 'security' && activeTab !== 'audit' && (
           <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-2.5">
             <div className="text-[12px] text-[var(--text-secondary)]">
               {activeTab === 'manager' ? (
