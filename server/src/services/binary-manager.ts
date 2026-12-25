@@ -417,6 +417,47 @@ function normalizePathForCompare(p: string | null | undefined): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
+const LATEST_RELEASE_CACHE_TTL_MS = 5 * 60 * 1000;
+const latestReleaseCache = new Map<string, { tag: string | null; expiresAt: number }>();
+
+async function fetchLatestReleaseTag(repo: string): Promise<string | null> {
+  if (process.env.VITEST || process.env.GATE_MANAGER_DISABLE_SOURCE_BUILD === '1') {
+    return null;
+  }
+  const now = Date.now();
+  const cached = latestReleaseCache.get(repo);
+  if (cached && cached.expiresAt > now) {
+    return cached.tag;
+  }
+  try {
+    const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'Gate-Extra-Manager/1.0',
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) {
+      latestReleaseCache.set(repo, { tag: null, expiresAt: now + 60_000 });
+      return null;
+    }
+    const data = (await res.json()) as { tag_name?: string };
+    const tag =
+      typeof data.tag_name === 'string' && data.tag_name.trim() ? data.tag_name.trim() : null;
+    latestReleaseCache.set(repo, { tag, expiresAt: now + LATEST_RELEASE_CACHE_TTL_MS });
+    return tag;
+  } catch {
+    latestReleaseCache.set(repo, { tag: null, expiresAt: now + 60_000 });
+    return null;
+  }
+}
+
+function isVersionDifferent(installed: string | null, latest: string | null): boolean {
+  if (!installed || !latest) return false;
+  const norm = (v: string) => v.trim().replace(/^v/i, '').toLowerCase();
+  return norm(installed) !== norm(latest);
+}
+
 export async function getKernelInventory(options: {
   binDir: string;
   dataDir: string;
@@ -426,10 +467,12 @@ export async function getKernelInventory(options: {
   const archName = mapNodeArchToGoArch();
   const officialPath = path.resolve(path.join(options.binDir, gateExecutableName()));
 
-  const [extraInfo, officialInfo, buildEnv] = await Promise.all([
+  const [extraInfo, officialInfo, buildEnv, extraLatest, officialLatest] = await Promise.all([
     detectGateExtraBinary(options.binDir),
     detectGateBinary({ customPath: officialPath }),
     detectBuildEnvironment(options.dataDir),
+    fetchLatestReleaseTag('NorthlineMC/Gate-Extra'),
+    fetchLatestReleaseTag('minekube/gate'),
   ]);
 
   const activeNorm = normalizePathForCompare(options.activeBinaryPath);
@@ -458,6 +501,8 @@ export async function getKernelInventory(options: {
         active: extraActive,
         path: extraInfo.path,
         version: extraInfo.version,
+        latestVersion: extraLatest,
+        updateAvailable: extraInfo.found && isVersionDifferent(extraInfo.version, extraLatest),
         os: osName,
         arch: archName,
         error: extraInfo.error,
@@ -468,6 +513,9 @@ export async function getKernelInventory(options: {
         active: officialActive,
         path: officialInfo.path,
         version: officialInfo.version,
+        latestVersion: officialLatest,
+        updateAvailable:
+          officialInfo.found && isVersionDifferent(officialInfo.version, officialLatest),
         os: osName,
         arch: archName,
         error: officialInfo.error,
@@ -1006,12 +1054,9 @@ export async function installGateExtraBinary(options: {
     }
   }
 
-  // Step 1: Try prebuilt release asset from NorthlineMC/Gate-Extra if available
-  if (
-    !options.forceRebuild &&
-    !options.buildFromSource &&
-    process.env.GATE_MANAGER_DISABLE_SOURCE_BUILD !== '1'
-  ) {
+  // Step 1: Try prebuilt release asset from NorthlineMC/Gate-Extra (with SHA-256 verification)
+  // unless the user explicitly requested a source build.
+  if (!options.buildFromSource && process.env.GATE_MANAGER_DISABLE_SOURCE_BUILD !== '1') {
     try {
       const releaseRes = await fetch(
         'https://api.github.com/repos/NorthlineMC/Gate-Extra/releases/latest',
@@ -1020,7 +1065,7 @@ export async function installGateExtraBinary(options: {
             Accept: 'application/vnd.github+json',
             'User-Agent': 'Gate-Extra-Manager/1.0',
           },
-          signal: AbortSignal.timeout(8000),
+          signal: AbortSignal.timeout(10000),
         },
       );
       if (releaseRes.ok) {
@@ -1032,12 +1077,48 @@ export async function installGateExtraBinary(options: {
         );
         if (binaryAsset) {
           log(`Downloading prebuilt Gate Extra ${release.tag_name} (${binaryAsset.name})...`);
-          const binRes = await fetch(binaryAsset.browser_download_url, {
-            headers: { 'User-Agent': 'Gate-Extra-Manager/1.0' },
-            signal: AbortSignal.timeout(120000),
-          });
+          const checksumAsset = release.assets?.find((a) => a.name === 'checksums.txt');
+          const [binRes, checksumText] = await Promise.all([
+            fetch(binaryAsset.browser_download_url, {
+              headers: { 'User-Agent': 'Gate-Extra-Manager/1.0' },
+              signal: AbortSignal.timeout(120000),
+            }),
+            checksumAsset
+              ? fetch(checksumAsset.browser_download_url, {
+                  headers: { 'User-Agent': 'Gate-Extra-Manager/1.0' },
+                  signal: AbortSignal.timeout(15000),
+                }).then((r) => (r.ok ? r.text() : ''))
+              : Promise.resolve(''),
+          ]);
           if (binRes.ok) {
             const binBytes = Buffer.from(await binRes.arrayBuffer());
+            const actualSha = crypto
+              .createHash('sha256')
+              .update(binBytes)
+              .digest('hex')
+              .toLowerCase();
+            let sha256Verified = false;
+            if (checksumText) {
+              const matchedLine = checksumText.split(/\r?\n/).find((l) => {
+                const parts = l.trim().split(/\s+/);
+                if (parts.length < 2) return false;
+                return parts[1].replace(/^\*/, '') === binaryAsset.name;
+              });
+              if (matchedLine) {
+                const expectedSha = matchedLine.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+                if (/^[a-f0-9]{64}$/.test(expectedSha)) {
+                  if (expectedSha !== actualSha) {
+                    throw new AppError(
+                      500,
+                      ERROR_CODES.INTERNAL_ERROR,
+                      `SHA-256 verification failed for ${binaryAsset.name}: expected ${expectedSha}, got ${actualSha}.`,
+                    );
+                  }
+                  sha256Verified = true;
+                }
+              }
+            }
+
             await fs.mkdir(options.binDir, { recursive: true });
             const targetPath = path.join(
               options.binDir,
@@ -1063,7 +1144,7 @@ export async function installGateExtraBinary(options: {
                 installed: true,
                 path: targetPath.replace(/\\/g, '/'),
                 version: probe.version || release.tag_name,
-                sha256Verified: false,
+                sha256Verified,
                 kernel: 'gate_extra',
                 method: 'release_download',
                 os: osName,
@@ -1073,7 +1154,8 @@ export async function installGateExtraBinary(options: {
           }
         }
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof AppError) throw err;
       // No published release or unreachable: fall through to source build.
     }
   }

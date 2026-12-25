@@ -1920,7 +1920,7 @@ export const SettingsPage: React.FC = () => {
                               className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[12px]"
                             >
                               <div className="min-w-0">
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                   <span className="font-medium text-[var(--text-primary)]">
                                     {title}
                                   </span>
@@ -1941,6 +1941,23 @@ export const SettingsPage: React.FC = () => {
                                             : 'Not installed'
                                     }
                                   />
+                                  {item.latestVersion && (
+                                    <span
+                                      className={`text-[11px] ${
+                                        item.updateAvailable
+                                          ? 'font-medium text-[var(--accent-fg)]'
+                                          : 'text-[var(--text-muted)]'
+                                      }`}
+                                    >
+                                      {item.updateAvailable
+                                        ? locale === 'zh-CN'
+                                          ? `发现新版本 ${item.latestVersion}`
+                                          : `Update ${item.latestVersion}`
+                                        : locale === 'zh-CN'
+                                          ? `最新 ${item.latestVersion}`
+                                          : `Latest ${item.latestVersion}`}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[11px] text-[var(--text-muted)]">{desc}</div>
                               </div>
@@ -1962,19 +1979,18 @@ export const SettingsPage: React.FC = () => {
                                   onClick={() =>
                                     void handleInstallBinary({
                                       kernel: item.kernel,
-                                      forceRebuild: item.kernel === 'gate_extra',
-                                      buildFromSource:
-                                        item.kernel === 'gate_extra' || installBuildFromSource,
+                                      forceRebuild: true,
+                                      buildFromSource: installBuildFromSource,
                                     })
                                   }
                                 >
-                                  {item.kernel === 'gate_extra'
+                                  {installBuildFromSource
                                     ? item.installed
                                       ? locale === 'zh-CN'
                                         ? '重新编译'
                                         : 'Rebuild'
                                       : locale === 'zh-CN'
-                                        ? '拉取编译'
+                                        ? '源码编译'
                                         : 'Build'
                                     : item.installed
                                       ? locale === 'zh-CN'
@@ -2005,13 +2021,13 @@ export const SettingsPage: React.FC = () => {
                           </option>
                           <option value="gate_extra">
                             {locale === 'zh-CN'
-                              ? 'Gate Extra（按系统环境源码编译）'
-                              : 'Gate Extra (Build for host env)'}
+                              ? 'Gate Extra（优先 Release / 可选源码编译）'
+                              : 'Gate Extra (Release / Source build)'}
                           </option>
                           <option value="official">
                             {locale === 'zh-CN'
-                              ? 'Gate 官方版（Release / 源码编译）'
-                              : 'Official Gate (Release / Source)'}
+                              ? 'Gate 官方版（Release / 可选源码编译）'
+                              : 'Official Gate (Release / Source build)'}
                           </option>
                         </select>
                         {installKernel !== 'gate_extra' && !installBuildFromSource && (
@@ -2033,7 +2049,7 @@ export const SettingsPage: React.FC = () => {
                             ? locale === 'zh-CN'
                               ? '同时安装两个内核'
                               : 'Install Both'
-                            : installKernel === 'gate_extra' || installBuildFromSource
+                            : installBuildFromSource
                               ? locale === 'zh-CN'
                                 ? '按当前环境编译安装'
                                 : 'Build for Host Env'
@@ -2041,20 +2057,18 @@ export const SettingsPage: React.FC = () => {
                         </Button>
                       </div>
 
-                      {installKernel !== 'gate_extra' && (
-                        <label className="inline-flex items-center gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={installBuildFromSource}
-                            onChange={(e) => setInstallBuildFromSource(e.target.checked)}
-                          />
-                          <span>
-                            {locale === 'zh-CN'
-                              ? '官方 Gate 也按当前系统环境（GOOS/GOARCH）从源码编译（无 Go 时自动在 data/temp 创建临时环境并清理）'
-                              : 'Also compile Official Gate from source for host GOOS/GOARCH (auto temp Go env in data/temp if missing)'}
-                          </span>
-                        </label>
-                      )}
+                      <label className="inline-flex items-center gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={installBuildFromSource}
+                          onChange={(e) => setInstallBuildFromSource(e.target.checked)}
+                        />
+                        <span>
+                          {locale === 'zh-CN'
+                            ? '强制按当前系统环境（GOOS/GOARCH）从源码编译（不勾选则优先下载 GitHub Releases 预编译包）'
+                            : 'Force compile from source for host GOOS/GOARCH (unchecked: prefer prebuilt GitHub Releases)'}
+                        </span>
+                      </label>
                     </div>
                   </FormRow>
                 </div>

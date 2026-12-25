@@ -657,6 +657,8 @@ export interface InstalledKernelItem {
   active: boolean;
   path: string | null;
   version: string | null;
+  latestVersion?: string | null;
+  updateAvailable?: boolean;
   os: string;
   arch: string;
   error: string;
