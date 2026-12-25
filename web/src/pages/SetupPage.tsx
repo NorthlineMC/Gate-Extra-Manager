@@ -228,8 +228,8 @@ export const SetupPage: React.FC = () => {
             ? 'Gate Extra（本地已就绪）'
             : 'Gate Extra (Ready locally)'
           : isZh
-            ? 'Gate Extra（按系统环境源码编译）'
-            : 'Gate Extra (Build from source)'
+            ? 'Gate Extra（下载 Release 预编译包）'
+            : 'Gate Extra (Download Release)'
         : installGate === 'official'
           ? isZh
             ? 'Gate 官方版（下载 Release）'
@@ -331,7 +331,7 @@ export const SetupPage: React.FC = () => {
               loading={rechecking}
               onClick={() => void handleRecheck()}
             >
-              <RefreshCw className="h-3 w-3" />
+              {!rechecking && <RefreshCw className="h-3 w-3" />}
               {isZh ? '重新检测' : 'Recheck'}
             </Button>
           </div>
@@ -704,8 +704,8 @@ export const SetupPage: React.FC = () => {
               (installGate === 'both' ||
                 (installGate === 'gate_extra' && !setupStatus?.gateExtraAvailable))
                 ? isZh
-                  ? '正在安装并按当前系统环境编译内核，首次构建可能需要 1–3 分钟…'
-                  : 'Installing & compiling kernel for host OS/arch (may take 1–3 minutes)…'
+                  ? '正在下载并校验内核预编译包（若无匹配包则自动源码编译）…'
+                  : 'Downloading & verifying prebuilt kernel (falls back to source build if needed)…'
                 : ''}
             </span>
             <Button type="submit" variant="primary" loading={submitting} disabled={submitting}>
