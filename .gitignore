@@ -11,16 +11,32 @@ web/dist/
 # Runtime workspace data (Gate config, backups, downloaded binaries, logs, panel settings)
 data/
 
-# Logs & temporary files
+# Binaries, coverage & temporary files
+*.exe
+*.bin
 *.log
+*.pid
+*.tmp
+*.bak
+*.db
+*.sqlite
+*.sqlite3
 npm-debug.log*
-.DS_Store
-Thumbs.db
+coverage/
+.vitest/
+tmp/
 
-# Environment & IDE
+# Environment & secrets
 .env
 .env.local
 .env.*.local
-.vscode/*
-!.vscode/extensions.json
+
+# IDE, OS & AI agent metadata
+.DS_Store
+Thumbs.db
+.vscode/
 .idea/
+.agents/
+.claude/
+AGENTS.md
+CLAUDE.md
