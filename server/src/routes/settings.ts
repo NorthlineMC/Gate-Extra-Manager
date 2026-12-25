@@ -8,7 +8,11 @@ import {
   type GateSettingsUpdateRequest,
 } from '@gate-manager/shared';
 import type { FastifyInstance } from 'fastify';
-import { detectGateBinary, installGateBinary } from '../services/binary-manager.js';
+import {
+  detectGateBinary,
+  installGateBinary,
+  installGateExtraBinary,
+} from '../services/binary-manager.js';
 import type { RuntimeManager } from '../services/runtime-manager.js';
 import { AppError, ok, parseOrThrow } from '../utils/errors.js';
 
@@ -94,10 +98,18 @@ export async function registerSettingsRoutes(
 
   app.post('/api/v1/settings/manager/install-binary', async (request) => {
     const body = parseOrThrow(installBinaryRequestSchema, request.body ?? {});
-    const installed = await installGateBinary({
-      version: body.version,
-      binDir: configStore.binDir,
-    });
+    const installed =
+      body.kernel === 'gate_extra'
+        ? await installGateExtraBinary({
+            binDir: configStore.binDir,
+            dataDir: configStore.dataDir,
+            forceRebuild: body.forceRebuild,
+            onLog: (msg) => runtimeManager.logBuffer.emit('INFO', 'manager', msg),
+          })
+        : await installGateBinary({
+            version: body.version,
+            binDir: configStore.binDir,
+          });
 
     await runtimeManager.updateManagerSettings({
       gateBinaryPath: installed.path,

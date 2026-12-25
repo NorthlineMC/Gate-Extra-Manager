@@ -628,8 +628,12 @@ export interface DetectBinaryRequest {
   binaryPath?: string;
 }
 
+export type ProxyKernelType = 'gate_extra' | 'official';
+
 export interface InstallBinaryRequest {
+  kernel?: ProxyKernelType;
   version?: string;
+  forceRebuild?: boolean;
 }
 
 export interface InstallBinaryResponse {
@@ -637,6 +641,8 @@ export interface InstallBinaryResponse {
   path: string;
   version: string;
   sha256Verified: boolean;
+  kernel?: ProxyKernelType;
+  method?: 'release_download' | 'source_build' | 'existing_local';
 }
 
 export type BinaryInstallResult = InstallBinaryResponse;

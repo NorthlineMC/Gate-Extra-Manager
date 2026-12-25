@@ -328,5 +328,272 @@ export async function installGateBinary(options: {
     path: targetPath.replace(/\\/g, '/'),
     version: tag,
     sha256Verified,
+    kernel: 'official',
+    method: 'release_download',
+  };
+}
+
+async function findExecutable(name: string, extraCandidates: string[] = []): Promise<string | null> {
+  const exeName = process.platform === 'win32' && !name.toLowerCase().endsWith('.exe') ? `${name}.exe` : name;
+  for (const candidate of extraCandidates) {
+    if (candidate && (await fileExists(candidate))) {
+      return path.resolve(candidate);
+    }
+  }
+  const fromPath = await findInPath(exeName);
+  if (fromPath) return path.resolve(fromPath);
+  return null;
+}
+
+/**
+ * Installs Gate Extra into `data/bin/gate-extra(.exe)`:
+ * 1. Reuses an existing runnable binary in `binDir` unless `forceRebuild` is true.
+ * 2. Checks NorthlineMC/Gate-Extra GitHub Releases for a matching prebuilt binary (if published).
+ * 3. Falls back to cloning/updating `NorthlineMC/Gate-Extra` into `data/src/gate-extra` and
+ *    compiling with the local Go toolchain.
+ */
+export async function installGateExtraBinary(options: {
+  binDir: string;
+  dataDir?: string;
+  repoUrl?: string;
+  branch?: string;
+  forceRebuild?: boolean;
+  onLog?: (message: string) => void;
+}): Promise<InstallBinaryResponse> {
+  const osName = mapNodePlatformToGoOs();
+  const archName = mapNodeArchToGoArch();
+  const ext = osName === 'windows' ? '.exe' : '';
+  const dataDir = options.dataDir ?? path.dirname(options.binDir);
+  const log = options.onLog ?? (() => undefined);
+
+  if (!options.forceRebuild) {
+    const existing = await detectGateExtraBinary(options.binDir);
+    if (existing.found && existing.path) {
+      log(`Using existing Gate Extra binary at ${existing.path} (${existing.version ?? 'unknown'})`);
+      return {
+        installed: true,
+        path: existing.path,
+        version: existing.version ?? 'gate-extra',
+        sha256Verified: false,
+        kernel: 'gate_extra',
+        method: 'existing_local',
+      };
+    }
+  }
+
+  // Step 1: Try prebuilt release asset from NorthlineMC/Gate-Extra if available
+  if (!options.forceRebuild) {
+    try {
+      const releaseRes = await fetch(
+        'https://api.github.com/repos/NorthlineMC/Gate-Extra/releases/latest',
+        {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'Gate-Extra-Manager/1.0',
+          },
+          signal: AbortSignal.timeout(8000),
+        },
+      );
+      if (releaseRes.ok) {
+        const release = (await releaseRes.json()) as GithubRelease;
+        const binaryAsset = release.assets?.find(
+          (a) =>
+            a.name.includes(`_${osName}_${archName}`) &&
+            (ext ? a.name.endsWith(ext) : !a.name.endsWith('.exe') && !a.name.endsWith('.txt')),
+        );
+        if (binaryAsset) {
+          log(`Downloading prebuilt Gate Extra ${release.tag_name} (${binaryAsset.name})...`);
+          const binRes = await fetch(binaryAsset.browser_download_url, {
+            headers: { 'User-Agent': 'Gate-Extra-Manager/1.0' },
+            signal: AbortSignal.timeout(120000),
+          });
+          if (binRes.ok) {
+            const binBytes = Buffer.from(await binRes.arrayBuffer());
+            await fs.mkdir(options.binDir, { recursive: true });
+            const targetPath = path.join(options.binDir, gateExtraExecutableName());
+            const tmpPath = `${targetPath}.download.${Date.now()}`;
+            await fs.writeFile(tmpPath, binBytes);
+            if (process.platform !== 'win32') {
+              await fs.chmod(tmpPath, 0o755);
+            }
+            try {
+              await fs.rename(tmpPath, targetPath);
+            } catch {
+              await fs.copyFile(tmpPath, targetPath);
+              await fs.unlink(tmpPath).catch(() => undefined);
+            }
+            const probe = await probeBinaryVersion(targetPath);
+            if (probe.ok) {
+              return {
+                installed: true,
+                path: targetPath.replace(/\\/g, '/'),
+                version: probe.version || release.tag_name,
+                sha256Verified: false,
+                kernel: 'gate_extra',
+                method: 'release_download',
+              };
+            }
+          }
+        }
+      }
+    } catch {
+      // No published release or unreachable: fall through to source build.
+    }
+  }
+
+  // Step 2: Clone/pull NorthlineMC/Gate-Extra and compile from source
+  const goExe = process.platform === 'win32' ? 'go.exe' : 'go';
+  const goBin = await findExecutable('go', [
+    path.join(dataDir, 'tools', 'go', 'bin', goExe),
+    process.platform === 'win32' ? 'C:\\Program Files\\Go\\bin\\go.exe' : '/usr/local/go/bin/go',
+  ]);
+  if (!goBin) {
+    throw new AppError(
+      404,
+      ERROR_CODES.BINARY_NOT_FOUND,
+      '未检测到 Go 编译环境，无法从源码编译 Gate Extra。请安装 Go 1.26+，或改选「Gate（官方版）」直接下载预编译二进制。',
+    );
+  }
+
+  const gitBin = await findExecutable('git');
+  if (!gitBin) {
+    throw new AppError(
+      404,
+      ERROR_CODES.BINARY_NOT_FOUND,
+      '未检测到 Git，无法拉取 Gate Extra 源码仓库。请安装 Git，或改选「Gate（官方版）」直接下载预编译二进制。',
+    );
+  }
+
+  const repoUrl = (
+    options.repoUrl ||
+    process.env.GATE_EXTRA_REPO_URL ||
+    'https://github.com/NorthlineMC/Gate-Extra.git'
+  ).trim();
+  const branch = (options.branch || process.env.GATE_EXTRA_BRANCH || 'main').trim();
+  const srcDir = path.join(dataDir, 'src', 'gate-extra');
+  await fs.mkdir(path.dirname(srcDir), { recursive: true });
+
+  const hasGitDir = await fs
+    .stat(path.join(srcDir, '.git'))
+    .then((st) => st.isDirectory())
+    .catch(() => false);
+
+  try {
+    if (hasGitDir) {
+      log(`Updating Gate Extra source in ${srcDir} (${branch})...`);
+      await execFileAsync(gitBin, ['fetch', '--depth', '1', 'origin', branch], {
+        cwd: srcDir,
+        timeout: 180000,
+        windowsHide: true,
+      });
+      await execFileAsync(gitBin, ['reset', '--hard', `origin/${branch}`], {
+        cwd: srcDir,
+        timeout: 30000,
+        windowsHide: true,
+      });
+    } else {
+      await fs.rm(srcDir, { recursive: true, force: true }).catch(() => undefined);
+      log(`Cloning ${repoUrl} (${branch}) into ${srcDir}...`);
+      await execFileAsync(
+        gitBin,
+        ['clone', '--depth', '1', '--branch', branch, repoUrl, srcDir],
+        {
+          timeout: 240000,
+          windowsHide: true,
+        },
+      );
+    }
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new AppError(
+      503,
+      ERROR_CODES.GATE_UNAVAILABLE,
+      `拉取 Gate Extra 源码失败（${repoUrl}）：${detail}`,
+    );
+  }
+
+  let shortSha = 'dev';
+  try {
+    const { stdout } = await execFileAsync(gitBin, ['rev-parse', '--short', 'HEAD'], {
+      cwd: srcDir,
+      timeout: 10000,
+      windowsHide: true,
+    });
+    shortSha = stdout.trim() || 'dev';
+  } catch {
+    // Non-fatal
+  }
+
+  await fs.mkdir(options.binDir, { recursive: true });
+  const targetPath = path.join(options.binDir, gateExtraExecutableName());
+  const tmpPath = `${targetPath}.build.${Date.now()}${ext}`;
+  const versionTag = `extra-${shortSha}`;
+
+  log(`Compiling Gate Extra (${versionTag}) with ${goBin}...`);
+  try {
+    await execFileAsync(
+      goBin,
+      [
+        'build',
+        '-trimpath',
+        `-ldflags=-s -w -X 'go.minekube.com/gate/pkg/version.Version=${versionTag}'`,
+        '-o',
+        tmpPath,
+        '.',
+      ],
+      {
+        cwd: srcDir,
+        timeout: 600000,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          CGO_ENABLED: '0',
+        },
+      },
+    );
+  } catch (err) {
+    await fs.unlink(tmpPath).catch(() => undefined);
+    const detail =
+      err && typeof err === 'object' && 'stderr' in err && typeof err.stderr === 'string' && err.stderr.trim()
+        ? err.stderr.trim().slice(-600)
+        : err instanceof Error
+          ? err.message
+          : String(err);
+    throw new AppError(
+      500,
+      ERROR_CODES.INTERNAL_ERROR,
+      `编译 Gate Extra 失败：${detail}`,
+    );
+  }
+
+  if (process.platform !== 'win32') {
+    await fs.chmod(tmpPath, 0o755);
+  }
+
+  const probe = await probeBinaryVersion(tmpPath);
+  if (!probe.ok) {
+    await fs.unlink(tmpPath).catch(() => undefined);
+    throw new AppError(
+      500,
+      ERROR_CODES.INTERNAL_ERROR,
+      `编译产物校验失败（--version 异常）：${probe.error}`,
+    );
+  }
+
+  try {
+    await fs.rename(tmpPath, targetPath);
+  } catch {
+    await fs.copyFile(tmpPath, targetPath);
+    await fs.unlink(tmpPath).catch(() => undefined);
+  }
+
+  log(`Gate Extra compiled and installed to ${targetPath} (${probe.version || versionTag})`);
+  return {
+    installed: true,
+    path: targetPath.replace(/\\/g, '/'),
+    version: probe.version || versionTag,
+    sha256Verified: false,
+    kernel: 'gate_extra',
+    method: 'source_build',
   };
 }

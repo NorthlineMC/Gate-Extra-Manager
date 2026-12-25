@@ -13,8 +13,8 @@ import type { FastifyInstance } from 'fastify';
 import type { AuthStore } from '../services/auth-store.js';
 import {
   detectGateBinary,
-  detectGateExtraBinary,
   installGateBinary,
+  installGateExtraBinary,
 } from '../services/binary-manager.js';
 import { collectEnvironmentReport } from '../services/environment.js';
 import type { RuntimeManager } from '../services/runtime-manager.js';
@@ -133,16 +133,13 @@ export async function registerSetupRoutes(
         resolvedBinaryVersion = installed.version;
         gateInstalled = true;
       } else if (installMode === 'gate_extra') {
-        const extra = await detectGateExtraBinary(configStore.binDir);
-        if (!extra.found || !extra.path) {
-          throw new AppError(
-            404,
-            ERROR_CODES.BINARY_NOT_FOUND,
-            extra.error || 'Gate Extra binary not found in data/bin.',
-          );
-        }
-        resolvedBinaryPath = extra.path;
-        resolvedBinaryVersion = extra.version;
+        const installed = await installGateExtraBinary({
+          binDir: configStore.binDir,
+          dataDir: configStore.dataDir,
+          onLog: (msg) => logBuffer.emit('INFO', 'manager', msg),
+        });
+        resolvedBinaryPath = installed.path;
+        resolvedBinaryVersion = installed.version;
         gateInstalled = true;
       } else if (body.gateBinaryPath !== undefined && body.gateBinaryPath.trim() !== '') {
         resolvedBinaryPath = body.gateBinaryPath.trim();

@@ -75,14 +75,8 @@ export const SetupPage: React.FC = () => {
   const [adminPassword, setAdminPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
-  // Auto-configured Gate installation & API bind (editable in Advanced)
-  const [installGate, setInstallGate] = useState<SetupInstallGateMode>(() =>
-    setupStatus?.gateExtraAvailable
-      ? 'gate_extra'
-      : setupStatus?.gateBinaryFound
-        ? 'none'
-        : 'official',
-  );
+  // Proxy kernel selection (default to Gate Extra; auto-builds from repo if not yet in data/bin)
+  const [installGate, setInstallGate] = useState<SetupInstallGateMode>('gate_extra');
   const [gateApiBind, setGateApiBind] = useState<string>(
     () => setupStatus?.gateApiBind || DEFAULT_GATE_API_BIND,
   );
@@ -225,16 +219,20 @@ export const SetupPage: React.FC = () => {
 
   const selectedKernelLabel =
     installGate === 'gate_extra'
-      ? isZh
-        ? 'Gate Extra（本地已就绪）'
-        : 'Gate Extra (Ready locally)'
+      ? setupStatus?.gateExtraAvailable
+        ? isZh
+          ? 'Gate Extra（本地已就绪）'
+          : 'Gate Extra (Ready locally)'
+        : isZh
+          ? 'Gate Extra（拉取源码并编译）'
+          : 'Gate Extra (Clone & build from source)'
       : installGate === 'official'
         ? isZh
-          ? '自动下载官方 Gate 到 data/bin'
-          : 'Auto-download official Gate to data/bin'
+          ? 'Gate 官方版（下载 Release）'
+          : 'Official Gate (Download release)'
         : isZh
-          ? '使用已有 Gate 程序'
-          : 'Use existing Gate binary';
+          ? '稍后配置 / 已有程序'
+          : 'Configure later / Existing binary';
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -335,8 +333,83 @@ export const SetupPage: React.FC = () => {
           </div>
         </Panel>
 
-        {/* Streamlined Admin Form */}
+        {/* Streamlined Admin & Kernel Form */}
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {/* Primary Kernel Selection: Gate Extra vs Official Gate */}
+          <Panel padding="none">
+            <PanelHeader
+              title={isZh ? '选择代理内核' : 'Select Proxy Kernel'}
+              subtitle={
+                isZh
+                  ? '安装路径统一存放于项目 data/bin 目录'
+                  : 'Installed binary is stored under project data/bin'
+              }
+            />
+            <div className="grid grid-cols-1 gap-2.5 p-4 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setInstallGate('gate_extra')}
+                className={`rounded-[6px] border p-3 text-left transition-colors ${
+                  installGate === 'gate_extra'
+                    ? 'border-[var(--accent)] bg-[var(--accent-subtle)]'
+                    : 'border-[var(--border-default)] bg-[var(--bg-surface)] hover:bg-[var(--state-hover-bg)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                    Gate Extra
+                  </span>
+                  <span className="text-[11px] font-medium text-[var(--accent-fg)]">
+                    {isZh ? '推荐' : 'Recommended'}
+                  </span>
+                </div>
+                <div className="mt-1 text-[12px] text-[var(--text-secondary)]">
+                  {isZh
+                    ? '支持单进程多端口、单端口多域名、Hypixel 优化与分段网络诊断。'
+                    : 'Native multi-port, single-port multi-domain, Hypixel optimization & diagnostics.'}
+                </div>
+                <div className="mt-1.5 text-[11px] text-[var(--text-muted)]">
+                  {setupStatus?.gateExtraAvailable
+                    ? isZh
+                      ? '检测到 data/bin 已有可执行文件，将直接使用'
+                      : 'Detected in data/bin — ready to use'
+                    : isZh
+                      ? '将自动拉取 NorthlineMC/Gate-Extra 源码并编译（需本机 Go + Git）'
+                      : 'Clones NorthlineMC/Gate-Extra and builds from source (requires Go + Git)'}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setInstallGate('official')}
+                className={`rounded-[6px] border p-3 text-left transition-colors ${
+                  installGate === 'official'
+                    ? 'border-[var(--accent)] bg-[var(--accent-subtle)]'
+                    : 'border-[var(--border-default)] bg-[var(--bg-surface)] hover:bg-[var(--state-hover-bg)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                    {isZh ? 'Gate（官方版）' : 'Gate (Official)'}
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    {isZh ? '免编译' : 'Prebuilt'}
+                  </span>
+                </div>
+                <div className="mt-1 text-[12px] text-[var(--text-secondary)]">
+                  {isZh
+                    ? 'Minekube 上游官方代理，适合仅需标准单监听转发的环境。'
+                    : 'Upstream Minekube Gate proxy for standard single-listener forwarding.'}
+                </div>
+                <div className="mt-1.5 text-[11px] text-[var(--text-muted)]">
+                  {isZh
+                    ? '从 GitHub Releases 自动下载预编译二进制并校验 SHA-256'
+                    : 'Downloads prebuilt binary from GitHub Releases with SHA-256 check'}
+                </div>
+              </button>
+            </div>
+          </Panel>
+
           <Panel padding="none">
             <PanelHeader title={isZh ? '管理员账号' : 'Administrator Account'} />
             <div className="space-y-3 p-4">
@@ -411,74 +484,35 @@ export const SetupPage: React.FC = () => {
 
             {showAdvanced && (
               <div className="space-y-4 border-t border-[var(--border-default)] p-4">
-                {/* Gate binary selection */}
-                <div className="space-y-2">
-                  <div className="text-[12px] font-medium text-[var(--text-secondary)]">
-                    {isZh ? '转发程序来源（存放于项目 data/bin 目录）' : 'Gate Binary Source (stored in project data/bin)'}
+                {/* Optional skip binary install */}
+                <div className="flex items-center justify-between gap-3 rounded-[4px] border border-[var(--border-muted)] bg-[var(--bg-subtle)] px-3 py-2 text-[12px]">
+                  <div>
+                    <div className="font-medium text-[var(--text-primary)]">
+                      {isZh ? '暂不自动安装内核（稍后在设置中配置）' : 'Skip kernel installation (configure later)'}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-secondary)]">
+                      {setupStatus?.gateBinaryFound
+                        ? isZh
+                          ? `当前已检测到可执行文件 (${setupStatus.gateBinaryVersion ?? ''})`
+                          : `Existing binary detected (${setupStatus.gateBinaryVersion ?? ''})`
+                        : isZh
+                          ? '进入面板后可随时在「设置」中切换或编译安装内核'
+                          : 'You can install or switch kernels anytime in Settings'}
+                    </div>
                   </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    <button
-                      type="button"
-                      disabled={!setupStatus?.gateExtraAvailable}
-                      onClick={() => setInstallGate('gate_extra')}
-                      className={`rounded-[6px] border p-2.5 text-left text-[12px] ${
-                        installGate === 'gate_extra'
-                          ? 'border-[var(--accent)] bg-[var(--accent-subtle)]'
-                          : 'border-[var(--border-default)] bg-[var(--bg-surface)]'
-                      } ${!setupStatus?.gateExtraAvailable ? 'opacity-50 cursor-not-allowed' : ''}`}
-                    >
-                      <div className="font-medium text-[var(--text-primary)]">Gate Extra</div>
-                      <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                        {setupStatus?.gateExtraAvailable
-                          ? isZh
-                            ? '支持单进程多端口与 Hypixel 优化'
-                            : 'Single-process multi-port + Hypixel'
-                          : isZh
-                            ? '未在 data/bin 检测到'
-                            : 'Not found in data/bin'}
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setInstallGate('official')}
-                      className={`rounded-[6px] border p-2.5 text-left text-[12px] ${
-                        installGate === 'official'
-                          ? 'border-[var(--accent)] bg-[var(--accent-subtle)]'
-                          : 'border-[var(--border-default)] bg-[var(--bg-surface)]'
-                      }`}
-                    >
-                      <div className="font-medium text-[var(--text-primary)]">
-                        {isZh ? '下载官方 Gate' : 'Download Official Gate'}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                        {isZh ? '从 GitHub Releases 安装到 data/bin' : 'Install from GitHub Releases'}
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setInstallGate('none')}
-                      className={`rounded-[6px] border p-2.5 text-left text-[12px] ${
-                        installGate === 'none'
-                          ? 'border-[var(--accent)] bg-[var(--accent-subtle)]'
-                          : 'border-[var(--border-default)] bg-[var(--bg-surface)]'
-                      }`}
-                    >
-                      <div className="font-medium text-[var(--text-primary)]">
-                        {isZh ? '稍后配置' : 'Configure Later'}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                        {setupStatus?.gateBinaryFound
-                          ? isZh
-                            ? `使用现有程序 (${setupStatus.gateBinaryVersion ?? ''})`
-                            : `Use existing (${setupStatus.gateBinaryVersion ?? ''})`
-                          : isZh
-                            ? '进入面板后再安装或指定路径'
-                            : 'Install or set path after setup'}
-                      </div>
-                    </button>
-                  </div>
+                  <Button
+                    size="sm"
+                    variant={installGate === 'none' ? 'primary' : 'secondary'}
+                    onClick={() => setInstallGate(installGate === 'none' ? 'gate_extra' : 'none')}
+                  >
+                    {installGate === 'none'
+                      ? isZh
+                        ? '已选跳过'
+                        : 'Skipped'
+                      : isZh
+                        ? '跳过安装'
+                        : 'Skip'}
+                  </Button>
                 </div>
 
                 {/* Gate Admin API bind */}
@@ -631,7 +665,14 @@ export const SetupPage: React.FC = () => {
 
           {submitError && <InlineAlert variant="danger">{submitError}</InlineAlert>}
 
-          <div className="flex items-center justify-end gap-2">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[12px] text-[var(--text-muted)]">
+              {submitting && installGate === 'gate_extra' && !setupStatus?.gateExtraAvailable
+                ? isZh
+                  ? '正在拉取 Gate Extra 源码并编译，首次构建可能需要 1–3 分钟…'
+                  : 'Cloning & compiling Gate Extra from source (may take 1–3 minutes)…'
+                : ''}
+            </span>
             <Button type="submit" variant="primary" loading={submitting} disabled={submitting}>
               {submitting
                 ? isZh

@@ -69,7 +69,7 @@ function isBindPublic(bind: string | null | undefined): boolean {
 }
 
 export const SettingsPage: React.FC = () => {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const toast = useToast();
   const { status, refreshStatus } = useAppState();
   const { user, expiresAt, setupStatus, changePassword, logout } = useAuth();
@@ -106,6 +106,7 @@ export const SettingsPage: React.FC = () => {
   const [extraArgsText, setExtraArgsText] = useState('');
   const [detecting, setDetecting] = useState(false);
   const [binaryInfo, setBinaryInfo] = useState<BinaryInfo | null>(null);
+  const [installKernel, setInstallKernel] = useState<'gate_extra' | 'official'>('gate_extra');
   const [installVersion, setInstallVersion] = useState('latest');
   const [installing, setInstalling] = useState(false);
   const [testingExternal, setTestingExternal] = useState(false);
@@ -305,9 +306,17 @@ export const SettingsPage: React.FC = () => {
     setInstalling(true);
     try {
       const res = await api.installBinary({
+        kernel: installKernel,
         version: installVersion.trim() || 'latest',
+        forceRebuild: installKernel === 'gate_extra',
       });
-      if (res.sha256Verified) {
+      if (res.method === 'source_build') {
+        toast.success(
+          locale === 'zh-CN'
+            ? `Gate Extra 源码编译安装成功 (${res.version}) → ${res.path}`
+            : `Gate Extra built from source (${res.version}) → ${res.path}`,
+        );
+      } else if (res.sha256Verified) {
         toast.success(
           t('settings.mgr.installSuccessVerified', {
             version: res.version,
@@ -1828,24 +1837,54 @@ export const SettingsPage: React.FC = () => {
                     </div>
                   </FormRow>
                   <FormRow
-                    label={t('settings.mgr.installVersion')}
-                    hint={t('settings.mgr.installDirNote')}
+                    label={locale === 'zh-CN' ? '安装或切换内核' : 'Install / Switch Kernel'}
+                    hint={
+                      installKernel === 'gate_extra'
+                        ? locale === 'zh-CN'
+                          ? '拉取 NorthlineMC/Gate-Extra 最新源码并编译到 data/bin（需本机 Go + Git）'
+                          : 'Clones/updates NorthlineMC/Gate-Extra and compiles to data/bin (requires Go + Git)'
+                        : t('settings.mgr.installDirNote')
+                    }
                   >
                     <div className="flex flex-wrap items-center gap-2">
-                      <Input
-                        mono
-                        value={installVersion}
-                        onChange={(e) => setInstallVersion(e.target.value)}
-                        placeholder="latest"
-                        className="max-w-xs"
-                      />
+                      <select
+                        value={installKernel}
+                        onChange={(e) =>
+                          setInstallKernel(e.target.value as 'gate_extra' | 'official')
+                        }
+                        className="h-8 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-input)] px-2 text-[12px] text-[var(--text-primary)]"
+                      >
+                        <option value="gate_extra">
+                          {locale === 'zh-CN'
+                            ? 'Gate Extra（拉取源码编译）'
+                            : 'Gate Extra (Build from source)'}
+                        </option>
+                        <option value="official">
+                          {locale === 'zh-CN'
+                            ? 'Gate 官方版（下载 Release）'
+                            : 'Official Gate (Download release)'}
+                        </option>
+                      </select>
+                      {installKernel === 'official' && (
+                        <Input
+                          mono
+                          value={installVersion}
+                          onChange={(e) => setInstallVersion(e.target.value)}
+                          placeholder="latest"
+                          className="max-w-[140px]"
+                        />
+                      )}
                       <Button
                         size="sm"
                         variant="secondary"
                         loading={installing}
                         onClick={() => void handleInstallBinary()}
                       >
-                        {t('settings.mgr.installBtn')}
+                        {installKernel === 'gate_extra'
+                          ? locale === 'zh-CN'
+                            ? '拉取并编译 Gate Extra'
+                            : 'Pull & Build Gate Extra'
+                          : t('settings.mgr.installBtn')}
                       </Button>
                     </div>
                   </FormRow>

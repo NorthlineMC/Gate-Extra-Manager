@@ -745,7 +745,9 @@ export const detectBinaryRequestSchema = z.object({
 });
 
 export const installBinaryRequestSchema = z.object({
+  kernel: z.enum(['gate_extra', 'official']).optional().default('official'),
   version: z.string().optional().default('latest'),
+  forceRebuild: z.boolean().optional().default(false),
 });
 
 export const runtimeStopRequestSchema = z.object({
